@@ -1,0 +1,92 @@
+[
+  {
+    "id": 1,
+    "name": "launcher",
+    "required": true,
+    "version": 1
+  },
+  {
+    "id": 3,
+    "name": "runtime",
+    "required": true,
+    "version": 1
+  },
+  {
+    "id": 4,
+    "name": "touch",
+    "required": true,
+    "version": 1
+  },
+  {
+    "id": 5,
+    "name": "display",
+    "required": true,
+    "version": 1
+  },
+  {
+    "id": 6,
+    "name": "storage",
+    "required": false,
+    "version": 2
+  },
+  {
+    "id": 7,
+    "name": "radio",
+    "required": false,
+    "version": 1
+  },
+  {
+    "id": 8,
+    "name": "power",
+    "required": false,
+    "version": 1
+  },
+  {
+    "id": 22,
+    "name": "audio",
+    "required": false,
+    "version": 1
+  },
+  {
+    "id": 23,
+    "name": "bluetooth",
+    "required": false,
+    "version": 1
+  },
+  {
+    "id": 24,
+    "name": "open",
+    "required": false,
+    "version": 2
+  },
+  {
+    "id": 25,
+    "name": "camera",
+    "required": false,
+    "version": 1
+  },
+  {
+    "id": 26,
+    "name": "sentinel",
+    "required": false,
+    "version": 1
+  },
+  {
+    "id": 27,
+    "name": "procmgr",
+    "required": false,
+    "version": 1
+  },
+  {
+    "id": 28,
+    "name": "net",
+    "required": false,
+    "version": 1
+  },
+  {
+    "id": 29,
+    "name": "files",
+    "required": false,
+    "version": 1
+  }
+]

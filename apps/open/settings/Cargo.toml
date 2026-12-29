@@ -1,0 +1,13 @@
+[package]
+name = "settings"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+violet.workspace = true
+# Settings › Updates streams a bundle over HTTPS itself (src/fetch.rs), with
+# the same TLS stack and roots as violet::http.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+webpki-roots = "0.26"
+# signs-68.bin, the signs of the rows (src/signs.rs)
+miniz_oxide = "0.8"

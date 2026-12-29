@@ -1,0 +1,694 @@
+//! The capability policy from inside an app: what targets/qemu/test_policy.py
+//! and its probe and victim apps checked in QEMU, against the shipped
+//! policy.rs, manifest.rs, fs.rs, shield.rs and sysui.rs.
+use crate::open::policy::Cap;
+use crate::world::*;
+
+const AF_INET: u32 = 2;
+const SOCK_STREAM: u32 = 1;
+const SOCK_DGRAM: u32 = 2;
+/// A refused write to another app's name looks missing, unless Violet
+/// Shield refuses first (EACCES).
+const HIDDEN: [i32; 2] = [ENOENT, EACCES];
+const READ_ONLY: [i32; 2] = [EROFS, EACCES];
+
+fn phone() -> (World, usize) {
+    let mut w = World::boot(Image::new().app("victim", "").app("probe", ""));
+    // The victim keeps private files under its own name and goes Home.
+    let victim = w.open_app("victim");
+    assert_eq!(w.app(victim).write_file("/data/victim", b"secret\n"), Ok(()));
+    assert_eq!(w.app(victim).write_file("/data/victim.keys", b"api-key\n"), Ok(()));
+    assert_eq!(w.app(victim).sys("home"), "ok");
+    // What the runtime and Settings keep in /data.
+    assert_eq!(w.app(victim).sys("set city lisbon"), "error not allowed", "an app behind Home sets nothing");
+    let settings = w.open_app("settings");
+    assert_eq!(w.app(settings).write_file("/data/networks", b"home-wifi psk\n"), Ok(()));
+    assert_eq!(w.app(settings).sys("set city lisbon"), "ok");
+    w.front(None);
+    let probe = w.open_app("probe");
+    (w, probe)
+}
+
+#[test]
+fn home_and_notes_exchange_only_titles_and_the_selected_slot() {
+    let manifest = include_str!("../../../apps/open/notes/manifest.txt");
+    let mut w = World::boot(Image::new().app("notes", manifest));
+    let notes = w.open_app("notes");
+    let index = "/data/violet-note-titles";
+    let request = "/tmp/.notes-open";
+    let snapshot = "/data/notes.faceplate.1";
+    let staging = "/data/violet-note-titles.new";
+    let mut n = w.app(notes);
+    n.write_file(snapshot, b"private body").unwrap();
+    n.write_file(staging, br#"[1,[[0,"Radio"]]]"#).unwrap();
+    n.rename(staging, index).unwrap();
+    n.sys("home");
+
+    let home = w.rt.home.unwrap();
+    let mut h = w.app(home);
+    assert_eq!(h.read_file(snapshot), Err(ENOENT));
+    assert!(HIDDEN.contains(&h.write_file(staging, b"x").unwrap_err()));
+    assert_eq!(h.read_file(index).unwrap(), br#"[1,[[0,"Radio"]]]"#);
+    h.write_file("/tmp/.notes-open.new", b"[1,0]").unwrap();
+    h.rename("/tmp/.notes-open.new", request).unwrap();
+    assert_eq!(h.sys("open /apps/notes"), "ok");
+    assert_eq!(w.app(notes).read_file(request).unwrap(), b"[1,0]");
+
+    // Even copying the image manifest gives an installed app no share.
+    w.install("copy", manifest);
+    for app in ["settings", "copy"] {
+        let i = w.open_app(app);
+        let mut other = w.app(i);
+        for path in [snapshot, index, request, "/tmp/.notes-open.new"] {
+            assert_eq!(other.read_file(path), Err(ENOENT), "{app} reads {path}");
+            assert!(HIDDEN.contains(&other.write_file(path, b"change").unwrap_err()), "{app} writes {path}");
+        }
+    }
+    w.app(notes).unlink(request).unwrap();
+    assert_eq!(w.app(home).read_file(request), Err(ENOENT));
+}
+
+#[test]
+fn an_app_reaches_only_its_own_data() {
+    let (mut w, probe) = phone();
+    let mut p = w.app(probe);
+    assert_eq!(p.write_file("/data/probe", b"x"), Ok(()));
+    assert_eq!(p.write_file("/data/probe.state", b"x"), Ok(()));
+    assert_eq!(p.read_file("/data/probe"), Ok(b"x".to_vec()));
+    // Another app's files, Settings' and the runtime's own do not exist to it.
+    for path in ["/data/victim", "/data/victim.keys", "/data/networks", "/data/agent", "/data/.settings", "/data/.grants", "/data/.shield-mode", "/data/.lock"] {
+        assert_eq!(p.read_file(path), Err(ENOENT), "read {path}");
+        assert_eq!(p.stat(path), Err(ENOENT), "stat {path}");
+    }
+    assert!(HIDDEN.contains(&p.write_file("/data/victim", b"x").unwrap_err()));
+    assert!(HIDDEN.contains(&p.write_file("/data/probex", b"x").unwrap_err()), "a file under another name");
+    assert!(HIDDEN.contains(&p.unlink("/data/victim").unwrap_err()));
+    assert!(HIDDEN.contains(&p.rename("/data/probe", "/data/victim").unwrap_err()));
+    assert_eq!(p.read_file("/data/probe.d/../victim"), Err(ENOENT), "climbing out of its own folder");
+    // The victim's files are as it left them.
+    assert_eq!(w.rt.fs.contents("/data/victim"), Some(&b"secret\n"[..]));
+    assert_eq!(w.rt.fs.contents("/data/victim.keys"), Some(&b"api-key\n"[..]));
+}
+
+#[test]
+fn an_o_creat_open_does_not_tell_whether_a_hidden_file_exists() {
+    let (mut w, probe) = phone();
+    let mut p = w.app(probe);
+    for (there, missing) in [("/data/victim", "/data/victimq"), ("/data/.settings", "/data/.nothing")] {
+        let (a, b) = (p.open(there, O_CREAT | O_RDONLY), p.open(missing, O_CREAT | O_RDONLY));
+        assert!(a.is_err(), "{there} opened");
+        assert_eq!(a, b, "the answer tells {there} from {missing}");
+    }
+}
+
+#[test]
+fn listing_data_shows_only_the_apps_own_names() {
+    let (mut w, probe) = phone();
+    let mut p = w.app(probe);
+    p.write_file("/data/probe", b"x").unwrap();
+    p.write_file("/data/probe.state", b"x").unwrap();
+    let listed = p.listdir("/data").unwrap();
+    assert_eq!(listed, ["probe", "probe.state"]);
+}
+
+#[test]
+fn tmp_is_shared_but_its_dot_names_are_not() {
+    let (mut w, probe) = phone();
+    let mut p = w.app(probe);
+    assert_eq!(p.write_file("/tmp/probe-scratch", b"x"), Ok(()));
+    for path in ["/tmp/.ota-chunk", "/tmp/.locomo.make"] {
+        assert_eq!(p.write_file(path, b"x"), Err(ENOENT), "write {path}");
+        assert_eq!(p.read_file(path), Err(ENOENT), "read {path}");
+    }
+    // The image apps whose manifests name them do reach them.
+    let settings = w.open_app("settings");
+    assert_eq!(w.app(settings).write_file("/tmp/.ota-chunk", b"piece"), Ok(()));
+}
+
+#[test]
+fn the_images_trees_are_read_only() {
+    let (mut w, probe) = phone();
+    let mut p = w.app(probe);
+    assert!(READ_ONLY.contains(&p.write_file("/apps/home", b"x").unwrap_err()), "overwrite Home");
+    assert!(READ_ONLY.contains(&p.rename("/apps/probe", "/apps/settings").unwrap_err()), "rename itself to Settings");
+    assert!(READ_ONLY.contains(&p.write_file("/apps/.agent-install", b"x").unwrap_err()), "stage an install");
+    assert!(READ_ONLY.contains(&p.unlink("/apps/.manifests").unwrap_err()), "remove the manifests");
+    assert!(READ_ONLY.contains(&p.mkdir("/bin/x").unwrap_err()));
+    assert!(READ_ONLY.contains(&p.write_file("/x", b"x").unwrap_err()));
+    assert!(p.read_file("/apps/home").is_ok(), "programs can be read");
+    assert!(w.rt.fs.contents("/apps/home").is_some_and(|d| d.starts_with(b"\x7fELF")), "Home is as shipped");
+}
+
+#[test]
+fn devices_and_sockets_need_a_capability_and_refusals_are_logged() {
+    let (mut w, probe) = phone();
+    let pid = w.app(probe).pid();
+    let mut p = w.app(probe);
+    for node in ["mic", "camera", "hci", "audio"] {
+        assert_eq!(p.open(&format!("/dev/violet/{node}"), O_RDWR), Err(EACCES), "{node}");
+    }
+    assert_eq!(p.open("/dev/violet/nothing", O_RDWR), Err(ENOENT));
+    assert_eq!(p.socket(AF_INET, SOCK_STREAM), Err(EACCES));
+    assert_eq!(p.socket(AF_INET, SOCK_DGRAM), Err(EACCES));
+    assert!(p.open("/dev/violet/screen", O_RDWR).is_ok() && p.open("/dev/violet/events", O_RDONLY).is_ok());
+    // manifest.rs logs each refused capability once per app.
+    for cap in ["net", "mic", "camera", "hci", "audio-out"] {
+        assert_eq!(w.logged(&format!("policy: probe (pid {pid}) may not use {cap}")), 1, "{cap}\n{}", w.log());
+    }
+    assert_eq!(w.logged("trusted ui: prompt"), 0, "no prompt for an app policy decides alone");
+}
+
+#[test]
+fn the_systems_sys_commands_are_not_an_apps() {
+    let (mut w, probe) = phone();
+    let pid = w.app(probe).pid();
+    let mut p = w.app(probe);
+    for line in ["open /apps/victim", "launch /apps/victim", "install probe Probe", "uninstall victim", "wifi join 0 00", "relay on 123456789abc",
+                 "mic record", "sound chime", "shield-mode monitor", "shield-agent pull", "update info"] {
+        let answer = p.sys(line);
+        assert!(answer.starts_with("error not allowed (needs "), "'{line}' answered {answer:?}");
+    }
+    // What every app may do, and asking ahead for a power it does not declare.
+    for (line, want) in [("set probecolor violet", "ok"), ("get probecolor", "violet"), ("get city", "lisbon"), ("consent net", "deny"), ("consent hci", "deny")] {
+        assert_eq!(p.sys(line), want, "{line}");
+    }
+    for cap in ["system", "wifi-admin", "mic"] {
+        assert!(w.logged(&format!("policy: probe (pid {pid}) may not use {cap}")) >= 1, "{cap}");
+    }
+    assert_eq!(w.logged("trusted ui: prompt"), 0);
+    // The shared settings live where no app reaches them.
+    assert!(w.rt.fs.contents("/data/.settings").is_some_and(|d| d.windows(17).any(|l| l == b"probecolor=violet")));
+}
+
+#[test]
+fn image_apps_get_what_their_manifests_declare() {
+    let (mut w, _) = phone();
+    let settings = w.open_app("settings");
+    let mut s = w.app(settings);
+    assert!(s.holds(Cap::System) && s.holds(Cap::WifiAdmin) && s.holds(Cap::Net) && !s.holds(Cap::Mic) && !s.holds(Cap::Hci));
+    assert_eq!(s.read_file("/data/networks"), Ok(b"home-wifi psk\n".to_vec()));
+    assert_eq!(s.read_file("/data/victim"), Err(ENOENT), "Settings has no more of another app's /data than anyone");
+    assert!(s.open("/dev/violet/audio", O_RDWR).is_ok());
+    assert_eq!(s.open("/dev/violet/mic", O_RDONLY), Err(EACCES), "not in its manifest");
+    assert_eq!(s.open("/dev/violet/hci", O_RDWR), Err(EACCES));
+    assert!(s.socket(AF_INET, SOCK_STREAM).is_ok(), "it downloads system updates");
+    assert_eq!(s.sys("wifi join 0 00"), "ok");
+    // Home opens apps for the user and has no Wi-Fi powers.
+    let home = w.rt.home.unwrap();
+    assert!(w.app(home).holds(Cap::System) && !w.app(home).holds(Cap::WifiAdmin) && !w.app(home).holds(Cap::Mic));
+}
+
+#[test]
+fn another_apps_program_started_by_an_app_is_not_that_app() {
+    // policy.rs `exec_crosses`: Settings' program started by the probe runs
+    // as the probe, with the minimal profile.
+    let (mut w, probe) = phone();
+    let i = w.start("/apps/settings", Some(probe)).unwrap();
+    assert!(!w.app(i).holds(Cap::System) && !w.app(i).holds(Cap::WifiAdmin));
+    assert_eq!(w.app(i).read_file("/data/networks"), Err(ENOENT));
+    assert!(w.app(i).sys("wifi join 0 00").starts_with("error not allowed"));
+}
+
+#[test]
+fn an_installed_apps_declared_power_is_the_users_to_grant() {
+    let mut w = World::boot(Image::new());
+    w.install("notes", "caps: net system wifi-admin\ndata: networks\n");
+    let notes = w.open_app("notes");
+    let pid = w.app(notes).pid();
+    // Privileged powers and shared files count only from the image.
+    assert!(!w.app(notes).holds(Cap::System) && !w.app(notes).holds(Cap::WifiAdmin));
+    assert_eq!(w.app(notes).read_file("/data/networks"), Err(ENOENT));
+    // Its declared net is asked of the user: the call waits (EAGAIN) while the prompt is up.
+    assert_eq!(w.app(notes).socket(AF_INET, SOCK_STREAM), Err(EAGAIN));
+    assert_eq!(w.mode(), crate::open::sysui::Mode::Prompt);
+    assert_eq!(w.logged(&format!("policy: notes (pid {pid}) may not use net (asking)")), 1);
+    w.answer_prompt(true);
+    assert_eq!(w.mode(), crate::open::sysui::Mode::App);
+    assert!(w.app(notes).socket(AF_INET, SOCK_STREAM).is_ok());
+    // The answer is the runtime's file, kept across a restart...
+    assert!(w.rt.fs.contents("/data/.grants").is_some_and(|d| !d.is_empty()));
+    assert_eq!(w.app(notes).read_file("/data/.grants"), Err(ENOENT));
+    let mut w = w.reboot();
+    let notes = w.open_app("notes");
+    assert!(w.app(notes).socket(AF_INET, SOCK_STREAM).is_ok(), "the kept answer");
+    assert_eq!(w.logged("trusted ui: prompt"), 0);
+    // ...and gone when another program is installed under the name.
+    w.install("notes", "caps: net\n");
+    let again = w.open_app("notes");
+    assert_eq!(w.app(again).socket(AF_INET, SOCK_STREAM), Err(EAGAIN), "a new program starts with no answers");
+    w.answer_prompt(false);
+    assert_eq!(w.app(again).socket(AF_INET, SOCK_STREAM), Err(EACCES));
+}
+
+/// A VBDL1 bundle is one app: its entrypoint runs as itself (/proc/self/exe,
+/// musl's $ORIGIN), and the helpers it starts from its own /apps/NAME/libexec
+/// hold the powers the user granted the bundle. Nothing outside the sealed
+/// bundle does: another app starting the same helper, a copy of it, or a
+/// file written over a bundle path.
+#[test]
+fn a_bundles_helpers_run_under_its_manifest_and_nothing_else_does() {
+    let mut w = World::boot(Image::new());
+    w.install("notes", "caps: net\n");
+    let files = [("bin/browser", program("browser")), ("libexec/net", program("browser-net"))];
+    w.install_bundle("browser", "caps: net\n", "bin/browser", &files);
+    let browser = w.open_app("browser");
+    let main = w.rt.apps[browser].as_ref().unwrap().path.clone();
+    assert_eq!(main, "/apps/browser/bin/browser", "runs as its entrypoint");
+    assert_eq!(w.rt.apps[browser].as_ref().unwrap().owner, "browser");
+    // Taps, "open" and Home's running list still know it as /apps/browser.
+    assert!(w.rt.fs.started_from(&main, "/apps/browser") && !w.rt.fs.started_from(&main, "/apps/notes"));
+    assert_eq!(w.rt.fs.started_as(&main), "/apps/browser");
+    assert_eq!(w.rt.fs.started_as("/apps/browser/libexec/net"), "/apps/browser/libexec/net");
+    assert_eq!(w.rt.fs.started_as("/apps/notes"), "/apps/notes");
+    // Its declared net is the user's to grant, as for any installed app.
+    assert_eq!(w.app(browser).socket(AF_INET, SOCK_STREAM), Err(EAGAIN));
+    w.answer_prompt(true);
+    assert!(w.app(browser).socket(AF_INET, SOCK_STREAM).is_ok());
+    // Its own helper (an execve from inside the bundle) holds the same grant.
+    let helper = w.start("/apps/browser/libexec/net", Some(browser)).unwrap();
+    assert_eq!(w.rt.apps[helper].as_ref().unwrap().owner, "browser");
+    assert!(w.app(helper).holds(Cap::Net), "the bundle's helper lost its manifest");
+    assert!(w.app(helper).socket(AF_INET, SOCK_STREAM).is_ok());
+    assert!(!w.app(helper).holds(Cap::System));
+    // Another app starting the bundle's helper is still that app, minimal.
+    let notes = w.open_app("notes");
+    let borrowed = w.start("/apps/browser/libexec/net", Some(notes)).unwrap();
+    assert_eq!(w.rt.apps[borrowed].as_ref().unwrap().owner, "notes");
+    assert_eq!(w.app(borrowed).socket(AF_INET, SOCK_STREAM), Err(EACCES));
+    // A copy outside the bundle (one it wrote to /tmp), started by the bundle, is minimal.
+    let copy = program("browser-net");
+    w.rt.fs.writable("/tmp/net", true, true, 0).unwrap().extend_from_slice(&copy);
+    let outside = w.start("/tmp/net", Some(browser)).unwrap();
+    assert_eq!(w.rt.apps[outside].as_ref().unwrap().owner, "browser");
+    assert!(!w.app(outside).holds(Cap::Net), "a program outside the bundle ran under its manifest");
+    // A file written over a bundle path is not the sealed bundle's.
+    w.rt.fs.writable("/apps/browser/libexec/net", true, true, 0).unwrap().extend_from_slice(&copy);
+    let shadow = w.start("/apps/browser/libexec/net", Some(browser)).unwrap();
+    assert!(!w.app(shadow).holds(Cap::Net), "a file over a bundle path ran under its manifest");
+}
+
+#[test]
+fn twin_apps_mirrors_verified_bounded_vbdl1_bundles_only_for_agent() {
+    let mut w = World::boot(Image::new());
+    w.rt.fs.writable("/apps/.home", true, true, 0).unwrap().extend_from_slice(b"v22sand\tSandwake v22\nnotes\tNotes\n");
+    w.install("notes", "caps: net\n");
+    let asset = vec![0x5au8; 80_000]; // spans > 64 KiB chunk boundary
+    let files = [("bin/game", program("sandwake")), ("assets/dunes.bin", asset)];
+    let expected_vbdl = crate::open::bundle::encode(
+        "bin/game",
+        "caps: audio\n",
+        &[("bin/game", 0o755, files[0].1.as_slice()), ("assets/dunes.bin", 0o644, files[1].1.as_slice())],
+    )
+    .expect("encode vbdl1");
+    w.install_bundle("v22sand", "caps: audio\n", "bin/game", &files);
+
+    let agent = w.start("/apps/agent", None).unwrap();
+    let notes = w.open_app("notes");
+
+    // 1. Only built-in /apps/agent can list, stat, or read twin bundles.
+    assert!(w.app(notes).sys("twin-apps").starts_with("error"));
+    assert!(w.app(notes).sys("twin-apps stat v22sand").starts_with("error"));
+    let denied_read = w.app(notes).sys("twin-apps read v22sand 0 64");
+    assert_eq!(denied_read, "ERR");
+
+    // 2. twin-apps includes the mounted VBDL1 bundle alongside regular apps and metadata.
+    let list = w.app(agent).sys("twin-apps");
+    let lines: Vec<&str> = list.lines().collect();
+    assert!(lines.contains(&"/apps/v22sand"), "bundle missing from twin-apps: {list}");
+    assert!(lines.contains(&"/apps/notes"), "regular app missing from twin-apps: {list}");
+    assert!(lines.contains(&"/apps/.home"), ".home missing from twin-apps: {list}");
+    assert!(lines.contains(&"/apps/.manifests"), ".manifests missing from twin-apps: {list}");
+
+    // 3. twin-apps stat reports exact original VBDL1 size and rejects non-bundles/traversal.
+    let stat = w.app(agent).sys("twin-apps stat v22sand");
+    let parts: Vec<&str> = stat.split_whitespace().collect();
+    assert_eq!(parts.first().copied(), Some("ok"));
+    let total: usize = parts[1].parse().unwrap();
+    assert_eq!(total, expected_vbdl.len());
+    assert!(w.app(agent).sys("twin-apps stat notes").starts_with("error"));
+    assert!(w.app(agent).sys("twin-apps stat ../data/agent").starts_with("error"));
+    assert!(w.app(agent).sys("twin-apps stat .home").starts_with("error"));
+
+    // 4. twin-apps read streams exact byte-for-byte original VBDL1 archive in <= 64 KiB chunks.
+    let mut streamed = Vec::with_capacity(total);
+    let mut offset = 0usize;
+    while offset < total {
+        let want = (total - offset).min(64 * 1024);
+        let fd = w.app(agent).open("/dev/violet/sys", 2).unwrap();
+        let cmd = format!("twin-apps read v22sand {offset} {want}\n");
+        assert!(w.app(agent).write(fd, cmd.as_bytes()).unwrap() > 0);
+        let mut frame = Vec::new();
+        loop {
+            let chunk = w.app(agent).read(fd, 4096).unwrap();
+            if chunk.is_empty() {
+                break;
+            }
+            frame.extend_from_slice(&chunk);
+        }
+        w.app(agent).close(fd).unwrap();
+        assert_eq!(&frame[..4], b"OK\0\0");
+        let n = u32::from_le_bytes(frame[4..8].try_into().unwrap()) as usize;
+        assert_eq!(n, want);
+        assert_eq!(frame.len(), 8 + n);
+        streamed.extend_from_slice(&frame[8..]);
+        offset += n;
+    }
+    assert_eq!(streamed, expected_vbdl);
+    assert!(streamed.starts_with(b"VBDL1\0\0\0"));
+
+    // 5. Rejects > 64 KiB single read and out-of-bounds offset.
+    assert_eq!(w.app(agent).sys("twin-apps read v22sand 0 65537"), "ERR");
+    assert_eq!(w.app(agent).sys(&format!("twin-apps read v22sand {} 16", total + 1)), "ERR");
+
+    // 6. Uninstalling removes the bundle from twin-apps and blocks further stat/read.
+    w.uninstall("v22sand");
+    assert!(!w.app(agent).sys("twin-apps").lines().any(|l| l == "/apps/v22sand"));
+    assert!(w.app(agent).sys("twin-apps stat v22sand").starts_with("error"));
+    assert_eq!(w.app(agent).sys("twin-apps read v22sand 0 64"), "ERR");
+}
+
+#[test]
+fn uninstalling_an_app_removes_its_data_and_answers() {
+    let mut w = World::boot(Image::new());
+    w.install("notes", "caps: mic\n");
+    let notes = w.open_app("notes");
+    w.app(notes).write_file("/data/notes", b"diary").unwrap();
+    w.app(notes).write_file("/data/notes.cache", b"c").unwrap();
+    assert_eq!(w.app(notes).sys("consent mic"), "pending");
+    w.answer_prompt(true);
+    assert_eq!(w.app(notes).sys("consent mic"), "allow");
+    w.rt.end(notes, 0);
+    w.uninstall("notes");
+    assert!(w.rt.fs.contents("/data/notes").is_none() && w.rt.fs.contents("/data/notes.cache").is_none());
+    w.install("notes", "caps: mic\n");
+    let fresh = w.open_app("notes");
+    assert_eq!(w.app(fresh).read_file("/data/notes"), Err(ENOENT));
+    assert_eq!(w.app(fresh).sys("consent mic"), "pending", "asked again");
+}
+
+// ---- an app that is deleted and may come back (manifest.rs `note_removed`) ----
+
+/// A phone with an app that has kept something and was allowed the microphone.
+fn with_notes() -> World {
+    let mut w = World::boot(Image::new().app("other", ""));
+    w.install("notes", "caps: mic\n");
+    let notes = w.open_app("notes");
+    w.app(notes).write_file("/data/notes", b"mine").unwrap();
+    w.app(notes).write_file("/data/notes.cache", b"c").unwrap();
+    assert_eq!(w.app(notes).sys("consent mic"), "pending");
+    w.answer_prompt(true);
+    w.rt.end(notes, 0);
+    w.front(None);
+    w
+}
+fn kept(w: &World) -> bool {
+    let all = ["/data/notes", "/data/notes.cache"].map(|p| w.rt.fs.contents(p).is_some());
+    assert_eq!(all[0], all[1]);
+    all[0]
+}
+
+#[test]
+fn a_deleted_app_comes_back_with_its_data_once_and_within_two_minutes() {
+    let mut w = with_notes();
+    assert!(w.uninstall_for_now("notes", false));
+    assert!(kept(&w));
+    w.advance_secs(100);
+    assert!(w.take_back("notes", false));
+    assert!(!w.take_back("notes", false), "it is there already");
+    w.advance_secs(200);
+    let notes = w.open_app("notes");
+    assert_eq!(w.app(notes).read_file("/data/notes"), Ok(b"mine".to_vec()));
+    assert_eq!(w.app(notes).sys("consent mic"), "pending", "what it may do is asked again");
+    w.rt.end(notes, 0);
+    // two minutes, and it is gone with all it kept
+    assert!(w.uninstall_for_now("notes", false));
+    w.advance_secs(119);
+    assert!(kept(&w));
+    w.advance_secs(3);
+    assert!(!kept(&w) && w.rt.fs.stat("/data/.removed").is_none());
+    assert!(!w.take_back("notes", false));
+}
+
+#[test]
+fn what_a_deleted_app_kept_is_nobody_elses() {
+    // another app is deleted: the first does not come back
+    let mut w = with_notes();
+    w.install("tide", "");
+    assert!(w.uninstall_for_now("notes", false));
+    assert!(w.uninstall_for_now("tide", false));
+    assert!(!kept(&w) && !w.take_back("notes", false));
+    // another app of its name is installed: it starts with nothing
+    let mut w = with_notes();
+    assert!(w.uninstall_for_now("notes", false));
+    w.install("notes", "caps: mic\n");
+    assert!(!kept(&w) && !w.take_back("notes", false));
+    assert!(w.rt.store.entries.iter().any(|e| e.name == "notes"));
+    // it cannot be noted (the disk): it goes for good at once
+    let mut w = with_notes();
+    crate::open::data::fail_next_sync();
+    assert!(!w.uninstall_for_now("notes", false));
+    assert!(!kept(&w) && w.rt.fs.stat("/data/.removed").is_none());
+}
+
+#[test]
+fn a_start_knows_whose_data_is_left_over() {
+    let after = |w: World| {
+        let mut w = w.reboot();
+        w.advance_secs(2);
+        assert!(w.rt.fs.stat("/data/.removed").is_none());
+        (w.rt.store.entries.iter().any(|e| e.name == "notes"), kept(&w), w.take_back("notes", false))
+    };
+    // deleted: a restart ends the time in which it could come back
+    let mut w = with_notes();
+    w.uninstall_for_now("notes", false);
+    assert_eq!(after(w), (false, false, false));
+    // the power went when it was noted and still installed: nothing happened to it
+    let mut w = with_notes();
+    w.uninstall_for_now("notes", true);
+    assert_eq!(after(w), (true, true, false));
+    // the power went when it was installed again and still noted
+    let mut w = with_notes();
+    w.uninstall_for_now("notes", false);
+    assert!(w.take_back("notes", true));
+    assert_eq!(after(w), (true, true, false));
+}
+
+#[test]
+fn what_an_app_keeps_is_counted_and_cleared_and_the_app_stays() {
+    let mut w = with_notes();
+    w.install("tide", "");
+    let tide = w.open_app("tide");
+    w.app(tide).write_file("/data/tide", b"another").unwrap();
+    w.rt.end(tide, 0);
+    let notes = w.open_app("notes");
+    w.app(notes).mkdir("/data/notes.d").unwrap();
+    w.app(notes).mkdir("/data/notes.d/deep").unwrap();
+    w.app(notes).write_file("/data/notes.d/deep/page", b"0123456789").unwrap();
+    w.rt.end(notes, 0);
+    w.front(None);
+    // ("mine", "c" and the page; not what the other one keeps)
+    assert_eq!((w.rt.keeps("notes"), w.rt.keeps("tide"), w.rt.keeps("nobody")), (Some(15), Some(7), Some(0)));
+    assert!(w.rt.clear_data("notes"));
+    assert_eq!((w.rt.keeps("notes"), w.rt.keeps("tide"), kept(&w), w.rt.fs.is_dir("/data/notes.d")), (Some(0), Some(7), false, false));
+    // it is there, begins anew, and may what it might before
+    let notes = w.open_app("notes");
+    assert_eq!(w.app(notes).read_file("/data/notes"), Err(ENOENT));
+    assert_eq!(w.app(notes).sys("consent mic"), "allow");
+    // so many files that everything would wait for them: nobody says how much that is
+    w.app(notes).mkdir("/data/notes.d").unwrap();
+    for n in 0..620 {
+        w.app(notes).write_file(&format!("/data/notes.d/{n}"), b"x").unwrap();
+    }
+    assert_eq!(w.rt.keeps("notes"), None);
+}
+
+// ---- what the phone was used for (diary.rs) ----
+
+#[test]
+fn the_diary_is_one_apps_to_read_and_never_one_with_the_network() {
+    let image = Image::new().app("myviolet", "caps: phone-data install-apps\n").app("leaky", "caps: phone-data net\n").app("plain", "").app("notes", "").app("settings", "caps: net system\n");
+    let mut w = World::boot(image);
+    crate::open::trusted_ui::with(|s| (s.wall, s.charge, s.paired) = (Some(1_798_200_000), Some(64), Some(false)));
+    w.install("made", "caps: phone-data\n");
+    let notes = w.open_app("notes");
+    w.advance_secs(61);
+    w.rt.end(notes, 0);
+    for name in ["leaky", "plain", "made", "settings"] {
+        let i = w.open_app(name);
+        assert_eq!(w.app(i).sys("diary"), "error not allowed (needs phone-data)", "{name}");
+        assert_eq!(w.app(i).read_file("/data/.diary"), Err(ENOENT));
+        w.rt.end(i, 0);
+    }
+    let mine = w.open_app("myviolet");
+    let said = w.app(mine).sys("diary");
+    assert!(said.starts_with("today 20812 "), "{said}");
+    assert!(said.contains(" notes:6") && said.contains("a made c c 1 ") && !said.contains("home"), "{said}");
+    // the screen goes off: it is on the disk, and there after a restart
+    crate::open::trusted_ui::with(|s| s.asleep = true);
+    w.advance_secs(2);
+    let mut w = w.reboot();
+    let mine = w.open_app("myviolet");
+    assert!(w.app(mine).sys("diary").contains(" notes:6"), "{}", w.app(mine).sys("diary"));
+}
+
+// ---- the Sentinel (system/sentinel): the process that decides ----
+
+use crate::open::policy::port::{set_fault, Fault};
+
+#[test]
+fn with_no_valid_answer_from_the_sentinel_everything_is_refused() {
+    for fault in [Fault::Unreachable, Fault::CorruptRequest, Fault::ZeroReply, Fault::OnesReply, Fault::StaleReply] {
+        let (mut w, probe) = phone();
+        assert_eq!(w.app(probe).write_file("/data/probe", b"before"), Ok(()));
+        set_fault(fault);
+        let mut p = w.app(probe);
+        // Its own file, a new one, /tmp, a device, a socket, a sys command: nothing is allowed.
+        assert!(p.read_file("/data/probe").is_err(), "{fault:?}: read its own file");
+        assert!(p.write_file("/data/probe.new", b"x").is_err(), "{fault:?}: made a file");
+        assert!(p.write_file("/tmp/anything", b"x").is_err(), "{fault:?}: wrote /tmp");
+        assert!(p.unlink("/data/probe").is_err(), "{fault:?}: removed a file");
+        assert!(p.socket(AF_INET, SOCK_STREAM).is_err(), "{fault:?}: a socket");
+        assert!(p.open("/dev/violet/mic", O_RDONLY).is_err(), "{fault:?}: the microphone");
+        assert_eq!(p.listdir("/data").unwrap_or_default(), Vec::<String>::new(), "{fault:?}: /data listed");
+        assert_eq!(p.open("/dev/violet/sys", O_RDWR), Err(EACCES), "{fault:?}: sys commands");
+        set_fault(Fault::None);
+        // Nothing was made or removed while it could not be asked.
+        assert_eq!(w.rt.fs.contents("/data/probe"), Some(&b"before"[..]), "{fault:?}");
+        assert!(w.rt.fs.contents("/data/probe.new").is_none() && w.rt.fs.contents("/tmp/anything").is_none(), "{fault:?}");
+        assert_eq!(w.app(probe).read_file("/data/probe"), Ok(b"before".to_vec()), "{fault:?}: answers again");
+    }
+}
+
+#[test]
+fn consent_answers_are_kept_sealed_and_an_edited_store_is_asked_again() {
+    let mut w = World::boot(Image::new());
+    w.install("notes", "caps: net\n");
+    let notes = w.open_app("notes");
+    assert_eq!(w.app(notes).socket(AF_INET, SOCK_STREAM), Err(EAGAIN));
+    w.answer_prompt(true);
+    assert!(w.app(notes).socket(AF_INET, SOCK_STREAM).is_ok());
+    // What /data holds is sealed text: not the app's name, not the answer.
+    let stored = w.rt.fs.contents("/data/.grants").expect("the store is saved").to_vec();
+    assert!(stored.starts_with(b"vss1."), "{:?}", String::from_utf8_lossy(&stored));
+    assert!(!stored.windows(5).any(|x| x == b"notes"));
+    // A restart (a new Sentinel) opens it.
+    let (image, kept) = w.shutdown();
+    let mut w = World::boot_with(image.clone(), kept.clone(), 2);
+    let notes = w.open_app("notes");
+    assert!(w.app(notes).socket(AF_INET, SOCK_STREAM).is_ok(), "the kept answer");
+    drop(w);
+    // One character changed, or wave 2's plain text put in its place: no answers, the user is asked.
+    let mut edited = stored.clone();
+    let last = edited.len() - 2;
+    edited[last] = if edited[last] == b'0' { b'1' } else { b'0' };
+    for forged in [edited, b"notes\t1\t0\n".to_vec()] {
+        let mut kept = kept.clone();
+        for f in &mut kept.data {
+            if f.0 == "/data/.grants" {
+                f.1 = forged.clone();
+            }
+        }
+        let mut w = World::boot_with(image.clone(), kept, 3);
+        let notes = w.open_app("notes");
+        assert_eq!(w.app(notes).socket(AF_INET, SOCK_STREAM), Err(EAGAIN), "a store not sealed by the Sentinel was obeyed");
+        assert_eq!(w.mode(), crate::open::sysui::Mode::Prompt);
+    }
+}
+
+/// The Sentinel with no sealing key (no root key blob): consent still works
+/// for the boot it was given in, the stored answers are never overwritten
+/// with nothing, and nothing it could not seal is obeyed after a restart.
+#[test]
+fn a_sentinel_with_no_key_asks_every_boot_and_never_empties_the_store() {
+    // A keyed boot leaves a sealed answer in /data.
+    let mut w = World::boot(Image::new());
+    w.install("notes", "caps: net\n");
+    let notes = w.open_app("notes");
+    assert_eq!(w.app(notes).socket(AF_INET, SOCK_STREAM), Err(EAGAIN));
+    w.answer_prompt(true);
+    assert!(w.app(notes).socket(AF_INET, SOCK_STREAM).is_ok());
+    let sealed = w.rt.fs.contents("/data/.grants").expect("the store is saved").to_vec();
+    assert!(sealed.starts_with(b"vss1."));
+    let (image, kept) = w.shutdown();
+    // Unkeyed: the store does not open, so the user is asked; the answer
+    // holds for this boot; the sealed file is kept byte for byte.
+    let mut w = World::boot_unkeyed(image.clone(), kept.clone(), 2);
+    let notes = w.open_app("notes");
+    assert_eq!(w.app(notes).socket(AF_INET, SOCK_STREAM), Err(EAGAIN), "an unopened store was obeyed");
+    assert_eq!(w.mode(), crate::open::sysui::Mode::Prompt);
+    w.answer_prompt(true);
+    assert!(w.app(notes).socket(AF_INET, SOCK_STREAM).is_ok(), "the answer holds for this boot");
+    assert_eq!(w.rt.fs.contents("/data/.grants"), Some(&sealed[..]), "the store was rewritten unkeyed");
+    let (image, kept2) = w.shutdown();
+    // Keyed again: the original sealed answer comes back.
+    let mut w = World::boot_with(image.clone(), kept2, 3);
+    let notes = w.open_app("notes");
+    assert!(w.app(notes).socket(AF_INET, SOCK_STREAM).is_ok(), "the sealed answer was lost");
+    drop(w);
+    // An unkeyed first boot (empty /data): asked, allowed for the boot, and a
+    // restart asks again; .grants is never a sealed store it could not make.
+    let mut w = World::boot_unkeyed(image.clone(), Persisted::default(), 4);
+    w.install("notes", "caps: net\n");
+    let notes = w.open_app("notes");
+    assert_eq!(w.app(notes).socket(AF_INET, SOCK_STREAM), Err(EAGAIN));
+    w.answer_prompt(true);
+    assert!(w.app(notes).socket(AF_INET, SOCK_STREAM).is_ok());
+    assert!(!w.rt.fs.contents("/data/.grants").unwrap_or_default().starts_with(b"vss1."));
+    let (image, kept) = w.shutdown();
+    let mut w = World::boot_unkeyed(image, kept, 5);
+    let notes = w.open_app("notes");
+    assert_eq!(w.app(notes).socket(AF_INET, SOCK_STREAM), Err(EAGAIN), "an unsealed answer was kept");
+}
+
+#[test]
+fn the_agents_model_needs_llm_and_the_users_yes() {
+    // /dev/violet/agent (Sentinel decide.rs: capability `llm`): refused to an
+    // app that does not declare it; an installed app that does asks the user.
+    let mut w = World::boot(Image::new());
+    w.install("notes", "caps: net\n");
+    w.install("meals", "caps: llm\n");
+    let notes = w.open_app("notes");
+    assert_eq!(w.app(notes).open("/dev/violet/agent", O_RDWR), Err(EACCES), "not in its manifest");
+    assert_eq!(w.app(notes).sys("consent llm"), "deny");
+    let meals = w.open_app("meals");
+    assert_eq!(w.app(meals).sys("consent llm"), "pending");
+    assert!(w.logged("trusted ui: prompt") >= 1, "the user is asked\n{}", w.log());
+    w.answer_prompt(true);
+    assert_eq!(w.app(meals).sys("consent llm"), "allow");
+    assert!(w.app(meals).open("/dev/violet/agent", O_RDWR).is_ok());
+    // A no is kept: the app cannot reach the model.
+    w.install("snaps", "caps: llm camera\n");
+    let snaps = w.open_app("snaps");
+    assert_eq!(w.app(snaps).sys("consent llm"), "pending");
+    w.answer_prompt(false);
+    assert_eq!(w.app(snaps).sys("consent llm"), "deny");
+    assert_eq!(w.app(snaps).open("/dev/violet/agent", O_RDWR), Err(EACCES));
+}
+
+#[test]
+fn revoking_mic_consent_immediately_stops_capture_and_drops_background_reason() {
+    use crate::open::lifecycle::State;
+
+    let mut w = World::boot(Image::new());
+    w.install("voiceapp", "caps: mic\n");
+    let app = w.open_app("voiceapp");
+    assert_eq!(w.app(app).sys("consent mic"), "pending");
+    w.settle();
+    w.answer_prompt(true);
+    let fd = w.app(app).open("/dev/violet/mic", O_RDONLY).expect("mic opened after consent");
+    let buf = w.rt.apps[app].as_ref().unwrap().scratch;
+    assert_eq!(w.app(app).syscall(3, [fd as u32, buf, 64, 0, 0, 0]), 0, "read succeeds while authorized");
+
+    // Background execution stays Visible while mic is open and authorized.
+    w.front(None);
+    w.advance_secs(30);
+    assert_eq!(w.state(app), State::Visible);
+
+    // Revoking mic consent via shipped manifest::record_consent immediately fails
+    // reads on the already-open fd with EACCES and drops the background reason.
+    w.rt.record_consent("voiceapp", Cap::Mic, false);
+    assert_eq!(w.app(app).syscall(3, [fd as u32, buf, 64, 0, 0, 0]), EACCES, "open mic fd fails immediately on revocation");
+    assert_eq!(w.app(app).open("/dev/violet/mic", O_RDONLY), Err(EACCES));
+    w.advance_secs(20);
+    assert_eq!(w.state(app), State::Frozen, "revoked mic no longer holds background app alive");
+}

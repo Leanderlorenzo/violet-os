@@ -1,0 +1,139 @@
+//! What a power key press means, from polled samples (power.rs applies it).
+//! Host tests: `make test-unit`. The passcode itself is the trusted UI's
+//! (sysui.rs `Pass`); a record saved by the earlier lock in this file's place
+//! is read by sysui.rs `Legacy`.
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Press {
+    /// Turn the screen off (and lock), or back on.
+    Short,
+    /// Held LONG_NS: start the live Agent voice call, at that moment.
+    Long,
+}
+
+/// os/interactions.js powerKey: `hold` 0.42 s.
+pub const LONG_NS: u64 = 420_000_000;
+
+/// The power key, from polled samples. With the screen off a press acts as the key goes down, so the screen wakes at
+/// once; with it on, as the key comes up, since holding it starts the Agent call. (25 Dec, the owner: "I don't want that
+/// when I double tap the power button it activates the hold to power off thing … just remove that". Two presses are two
+/// presses, so nothing has to wait for a second one: the screen goes off at once.)
+#[derive(Default)]
+pub struct Key {
+    seen: bool,
+    count: u32,
+    /// When the key went down, and whether that press has acted already.
+    down: Option<(u64, bool)>,
+    /// Held since before the first sample (the press that started the phone).
+    stale: bool,
+}
+
+impl Key {
+    /// `down` is the key's level and `count` the board's press counter (0 where
+    /// it has none), which catches a press that came and went between samples.
+    pub fn update(&mut self, down: bool, count: u32, now_ns: u64, screen_on: bool) -> Option<Press> {
+        let first = !self.seen;
+        let delta = if self.seen { count.wrapping_sub(self.count) } else { 0 };
+        self.seen = true;
+        self.count = count;
+        if first || self.stale {
+            self.stale = down;
+            return None;
+        }
+        match (down, self.down) {
+            (true, None) => {
+                self.down = Some((now_ns, !screen_on));
+                (!screen_on).then_some(Press::Short)
+            }
+            (true, Some((since, _))) if since != u64::MAX && now_ns.saturating_sub(since) >= LONG_NS => {
+                self.down = Some((u64::MAX, true));
+                Some(Press::Long)
+            }
+            (true, Some(_)) => None,
+            (false, Some((_, acted))) => {
+                self.down = None;
+                (!acted).then_some(Press::Short)
+            }
+            // (two of them between two samples: off and on again, as if there had been none)
+            (false, None) => (delta % 2 == 1).then_some(Press::Short),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MS: u64 = 1_000_000;
+
+    #[test]
+    fn a_press_acts_as_the_key_comes_up_while_on() {
+        let mut k = Key::default();
+        assert_eq!(k.update(false, 0, 0, true), None);
+        assert_eq!(k.update(true, 0, 40 * MS, true), None);
+        assert_eq!(k.update(true, 0, 80 * MS, true), None);
+        assert_eq!(k.update(false, 0, 120 * MS, true), Some(Press::Short));
+        assert_eq!(k.update(false, 0, 160 * MS, false), None);
+        assert_eq!(k.update(false, 0, 900 * MS, false), None);
+    }
+
+    /// (the owner: no "Hold to power off" for them)
+    #[test]
+    fn two_quick_presses_are_two_presses() {
+        let mut k = Key::default();
+        k.update(false, 0, 0, true);
+        assert_eq!(k.update(true, 0, 40 * MS, true), None);
+        assert_eq!(k.update(false, 0, 120 * MS, true), Some(Press::Short), "off");
+        assert_eq!(k.update(true, 0, 200 * MS, false), Some(Press::Short), "and on again, as the key goes down");
+        assert_eq!(k.update(false, 0, 280 * MS, true), None);
+        assert_eq!(k.update(false, 0, 900 * MS, true), None);
+    }
+
+    #[test]
+    fn press_wakes_at_once_while_off() {
+        let mut k = Key::default();
+        k.update(false, 0, 0, false);
+        assert_eq!(k.update(true, 0, 40 * MS, false), Some(Press::Short));
+        // The screen is on by the time the key comes up: no second action.
+        assert_eq!(k.update(true, 0, 80 * MS, true), None);
+        assert_eq!(k.update(false, 0, 120 * MS, true), None);
+        assert_eq!(k.update(false, 0, 600 * MS, true), None);
+    }
+
+    #[test]
+    fn hold_is_long_once() {
+        let mut k = Key::default();
+        k.update(false, 0, 0, true);
+        assert_eq!(k.update(true, 0, 0, true), None);
+        assert_eq!(k.update(true, 0, 419 * MS, true), None);
+        assert_eq!(k.update(true, 0, 420 * MS, true), Some(Press::Long));
+        assert_eq!(k.update(true, 0, 3000 * MS, true), None);
+        assert_eq!(k.update(false, 0, 3100 * MS, true), None);
+        // Held from off: wake, then the agent.
+        assert_eq!(k.update(true, 0, 4000 * MS, false), Some(Press::Short));
+        assert_eq!(k.update(true, 0, 4900 * MS, true), Some(Press::Long));
+        assert_eq!(k.update(false, 0, 5000 * MS, true), None);
+    }
+
+    #[test]
+    fn counted_press_between_samples() {
+        let mut k = Key::default();
+        k.update(false, 5, 0, true);
+        assert_eq!(k.update(false, 5, 40 * MS, true), None);
+        assert_eq!(k.update(false, 6, 80 * MS, true), Some(Press::Short));
+        assert_eq!(k.update(false, 7, 600 * MS, false), Some(Press::Short));
+        // off and on again between two samples: as it was; three of them: one
+        assert_eq!(k.update(false, 9, 1500 * MS, true), None);
+        assert_eq!(k.update(false, 12, 1540 * MS, true), Some(Press::Short));
+    }
+
+    #[test]
+    fn key_held_since_start_is_ignored() {
+        let mut k = Key::default();
+        assert_eq!(k.update(true, 0, 0, true), None);
+        assert_eq!(k.update(true, 0, 2000 * MS, true), None);
+        assert_eq!(k.update(false, 0, 2100 * MS, true), None);
+        assert_eq!(k.update(true, 0, 3000 * MS, true), None);
+        assert_eq!(k.update(false, 0, 3100 * MS, true), Some(Press::Short));
+    }
+}

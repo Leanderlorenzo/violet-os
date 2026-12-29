@@ -1,0 +1,316 @@
+{
+  "about": "Every difference between the AArch64 kernels (QEMU and handset) (kernel/sel4/aarch64/build.py) and upstream seL4. Same rules as kernel/sel4/delta.json; a source hash written as \"shared\" is the one recorded there. After a deliberate change run python3 kernel/sel4/aarch64/build.py --update.",
+  "upstream": {
+    "name": "seL4-17.0.0",
+    "sha256": "cda7844ba516ba8920ba1f24ec8ab98302f0527007c1ec0cfe294aa46443b0fe"
+  },
+  "verified_configuration": false,
+  "nearest_verified": {
+    "config": "configs/AARCH64_imx8mm_verified.cmake",
+    "includes": [
+      "configs/include/AARCH64_verified_include.cmake"
+    ],
+    "why": "No verified configuration matches. The nearest is AARCH64_imx8mm_verified: the same architecture, core (Cortex-A53) and interrupt controller family. The build's CMakeCache.txt must differ from it in exactly these options, the 'beyond' ones (which it leaves at upstream's default), the compiler and the source changes above.",
+    "differences": {
+      "KernelPlatform": {
+        "verified": "imx8mm-evk",
+        "violetos": "ellis",
+        "proof": "Another platform: none of the proof's platform assumptions were checked for it."
+      },
+      "KernelVerificationBuild": {
+        "verified": "ON",
+        "violetos": "OFF",
+        "proof": "The build is not restricted to what the proofs cover."
+      },
+      "KernelArmHypervisorSupport": {
+        "verified": "ON",
+        "violetos": "OFF",
+        "proof": "The verified AArch64 configurations run the kernel at EL2; this one runs at EL1, a configuration with no proof."
+      },
+      "KernelAllowSMCCalls": {
+        "verified": "ON",
+        "violetos": "OFF",
+        "proof": "Upstream's general SMC forwarding is off. The handset kernel instead has the ellis Wi-Fi extension (four fixed secure-monitor calls behind one root cap, ellis-wifi.patch); the QEMU kernel makes no SMC (the build checks)."
+      },
+      "KernelMaxNumBootinfoUntypedCaps": {
+        "verified": "50",
+        "violetos": "230",
+        "proof": "A larger boot information array; the proofs are parametric in it, but this value was not checked."
+      },
+      "KernelNumDomains": {
+        "verified": "16",
+        "violetos": "1",
+        "proof": "The proofs are set up to be robust to this number (upstream CAVEATS.md); no domain scheduling is used."
+      }
+    },
+    "beyond": {
+      "KernelArmExportVCNTUser": "ON",
+      "KernelArmExportPTMRUser": "OFF",
+      "KernelIsMCS": "OFF",
+      "KernelDebugBuild": "OFF",
+      "KernelRootCNodeSizeBits": "16"
+    },
+    "build_variants": {
+      "KernelMaxNumNodes": "More than one core: none of the proofs' concurrency assumptions hold (the verified configuration is single core)."
+    }
+  },
+  "changed": {
+    "src/arch/arm/64/traps.S": {
+      "from": "kernel/sel4/aarch64/linux-svc.patch",
+      "why": "svc #0 (the Linux AArch64 system call instruction) is dispatched on x8, so a Linux call is always an unknown-syscall fault for the thread's fault handler whatever x7 holds; an x8 outside 0..2^31-1 is reported as 0x10000, so no x8 selects one of seL4's own (negative) numbers either. Native seL4 calls use svc #1."
+    },
+    "libsel4/sel4_arch_include/aarch64/sel4/sel4_arch/syscalls.h": {
+      "from": "kernel/sel4/aarch64/linux-svc.patch",
+      "why": "libsel4's seven system call stubs issue svc #1 to match."
+    },
+    "src/arch/arm/machine/gic_v3.c": {
+      "from": "kernel/sel4/aarch64/gic-v3-mmio.py",
+      "why": "On ellis the redistributor region is one 128 KiB frame per booted core instead of a fixed 1 MiB, and distributor/redistributor setup loops emit non-writeback str instructions so Apple HVF MMIO traps always set ESR_EL2.ISV=1."
+    },
+    "tools/hardware.yml": {
+      "from": "platform/sel4/board/gic-single-core.py",
+      "why": "Adds the violet,ellis-boot-gic device rule: the kernel maps the distributor and one redistributor frame per core, eight on AArch64 (VIOLET_GIC_FRAMES=0x100000, build.py GIC_FRAMES)."
+    },
+    "include/arch/arm/arch/64/mode/object/structures.bf": {
+      "from": "kernel/sel4/aarch64/ellis-wifi.patch",
+      "why": "Adds ellis_wifi_cap (arch cap tag 29) on the ellis platform."
+    },
+    "include/arch/arm/arch/64/mode/object/structures.h": {
+      "from": "kernel/sel4/aarch64/ellis-wifi.patch",
+      "why": "The ellis_wifi_cap has no size, object or region, like the ASID control cap."
+    },
+    "src/arch/arm/kernel/boot.c": {
+      "from": "kernel/sel4/aarch64/ellis-wifi.patch",
+      "why": "Puts the ellis_wifi_cap in the root task's seL4_CapSMC slot (the slot upstream's SMC cap would use; KernelAllowSMCCalls stays OFF)."
+    },
+    "src/arch/arm/64/object/objecttype.c": {
+      "from": "kernel/sel4/aarch64/ellis-wifi.patch",
+      "why": "Derivation gives a null cap (no copies), and an invocation goes to ellisWifiInvocation (invoke.h), or for the power labels to ellisPowerInvocation (power_invoke.h)."
+    },
+    "libsel4/include/sel4/constants.h": {
+      "from": "kernel/sel4/aarch64/ellis-timer.patch",
+      "why": "Adds seL4_TCBFlag_ellisTimer (0x2) and, with CONFIG_ELLIS_TIMER_GRANT, puts it in seL4_TCBFlag_MASK so TCB SetFlags accepts it."
+    },
+    "src/object/tcb.c": {
+      "from": "kernel/sel4/aarch64/ellis-timer.patch",
+      "why": "TCB SetFlags refuses (IllegalOperation) to set or clear seL4_TCBFlag_ellisTimer unless the invoking thread has it; on the running thread the change takes effect at once."
+    },
+    "src/arch/arm/64/kernel/thread.c": {
+      "from": "kernel/sel4/aarch64/ellis-timer.patch",
+      "why": "Arch_switchToThread sets CNTKCTL_EL1.EL0PTEN for a thread with seL4_TCBFlag_ellisTimer and clears it for any other."
+    },
+    "include/arch/arm/arch/64/mode/fastpath/fastpath.h": {
+      "from": "kernel/sel4/aarch64/ellis-timer.patch",
+      "why": "The IPC fastpath's thread switch (switchToThread_fp) does the same, so no switch leaves the previous thread's timer access in place."
+    },
+    "src/kernel/boot.c": {
+      "from": "kernel/sel4/aarch64/ellis-timer.patch",
+      "why": "The root task (the supervisor) starts with seL4_TCBFlag_ellisTimer and EL0PTEN set: it is the only thread that may hand the flag on."
+    },
+    "include/arch/arm/arch/smp/ipi.h": {
+      "from": "kernel/sel4/aarch64/ellis-park.patch",
+      "why": "Adds IpiRemoteCall_EllisPark (ellis only) and the prototype of its handler, ellisParkLocal (power_invoke.h)."
+    },
+    "src/arch/arm/smp/ipi.c": {
+      "from": "kernel/sel4/aarch64/ellis-park.patch",
+      "why": "handleRemoteCall runs ellisParkLocal for IpiRemoteCall_EllisPark and returns: the parked core meets the caller's barrier itself before PSCI CPU_OFF, and comes back here after CPU_ON."
+    },
+    "include/arch/arm/arch/64/mode/types.h": {
+      "from": "kernel/sel4/aarch64/aarch64-8bit-asid.patch",
+      "why": "With CONFIG_ARM_8BIT_ASID (QEMU only), hw_asid_t is 8-bit (1..255) instead of 16-bit so TTBR0_EL1 runs natively on Apple HVF without requiring TCR_EL1.AS=1."
+    },
+    "include/arch/arm/arch/64/mode/machine.h": {
+      "from": "kernel/sel4/aarch64/aarch64-8bit-asid.patch",
+      "why": "With CONFIG_ARM_8BIT_ASID, check16BitASID returns true without requiring ID_AA64MMFR0_EL1.ASIDBits==16 or TCR_EL1.AS=1."
+    },
+    "include/arch/arm/arch/64/mode/model/statedata.h": {
+      "from": "kernel/sel4/aarch64/aarch64-8bit-asid.patch",
+      "why": "Exposes armKSHWASIDTable and armKSNextASID for 8-bit EL1 HW-ASID rotation."
+    },
+    "src/arch/arm/64/model/statedata.c": {
+      "from": "kernel/sel4/aarch64/aarch64-8bit-asid.patch",
+      "why": "Allocates armKSHWASIDTable and armKSNextASID for CONFIG_ARM_8BIT_ASID while keeping hypervisor VCPU globals under CONFIG_ARM_HYPERVISOR_SUPPORT."
+    },
+    "include/arch/arm/armv/armv8-a/64/armv/context_switch.h": {
+      "from": "kernel/sel4/aarch64/aarch64-8bit-asid.patch",
+      "why": "Translates the virtual 16-bit ASID through getHWASID when switching user VSpace roots under CONFIG_ARM_8BIT_ASID."
+    },
+    "include/arch/arm/arch/64/mode/kernel/vspace.h": {
+      "from": "kernel/sel4/aarch64/aarch64-8bit-asid.patch",
+      "why": "Declares getHWASID and stores the 8-bit HW-ASID and valid bit in asid_map_vspace's unused padding[11:1] under CONFIG_ARM_8BIT_ASID."
+    },
+    "src/arch/arm/64/kernel/vspace.c": {
+      "from": "kernel/sel4/aarch64/aarch64-8bit-asid.patch",
+      "why": "Enables SMP-safe 8-bit HW-ASID allocation/eviction (skipping HW-ASIDs active on any core), deleteASID/Pool cleanup, and ASID/VA TLB invalidation under CONFIG_ARM_8BIT_ASID."
+    },
+    "src/fastpath/fastpath.c": {
+      "from": "kernel/sel4/aarch64/aarch64-8bit-asid.patch",
+      "why": "All three fastpaths (call, reply_recv, vm_fault) validate stored_vmid_valid and switch TTBR0_EL1 using stored_hw_vmid under CONFIG_ARM_8BIT_ASID."
+    },
+    "include/drivers/timer/arm_generic.h": {
+      "from": "kernel/sel4/aarch64/ellis-dynamic-timer.patch",
+      "why": "With CONFIG_ELLIS_DYNAMIC_TIMER (QEMU only), resetTimer programs ellis_timer_reload computed from CNTFRQ_EL0 at boot so both HVF (24 MHz) and TCG (62.5 MHz) tick at CONFIG_TIMER_TICK_MS."
+    },
+    "src/drivers/timer/generic_timer.c": {
+      "from": "kernel/sel4/aarch64/ellis-dynamic-timer.patch",
+      "why": "Initializes ellis_timer_reload on core 0 from CNTFRQ_EL0 during initGenericTimer when CONFIG_ELLIS_DYNAMIC_TIMER is enabled."
+    }
+  },
+  "added": {
+    "src/plat/ellis/config.cmake": {
+      "from": "kernel/sel4/aarch64/config.cmake",
+      "why": "The ellis platform as an AArch64 kernel on Cortex-A53 with GICv3 and the ARM generic timer: QEMU virt's 62.5 MHz timer, or the handset's 13 MHz with VioletHandsetBoard. Not an upstream platform."
+    },
+    "src/plat/ellis/kernel-overlay.dts": {
+      "from": "platform/sel4/board/kernel-overlay.dts",
+      "why": "Device tree overlay: the kernel's GIC node and reserved memory."
+    },
+    "src/plat/ellis/moto-radio-memory.dts": {
+      "from": "platform/sel4/board/moto-radio-memory.dts",
+      "why": "The handset's connectivity memory reservations, so the 64-bit kernel sees the same memory map."
+    },
+    "src/plat/ellis/moto64-memory.dts": {
+      "from": "platform/sel4/board/moto64-memory.dts",
+      "why": "The 64-bit handset kernel's RAM: the three ranges of moto-radio-memory.dts and 224 MiB at 0x80000000, between LK's reservations and the modem's (handset only, config.cmake)."
+    },
+    "src/plat/ellis/qemu64-memory.dts": {
+      "from": "platform/sel4/board/qemu64-memory.dts",
+      "why": "The 64-bit QEMU kernel's RAM: the three ranges of moto-radio-memory.dts and 128 MiB at 0x70000000 for the apps' kernel memory (QEMU only, config.cmake)."
+    },
+    "src/plat/ellis/factory-base.dts": {
+      "from": "platform/sel4/board/qemu.dts",
+      "why": "The base device tree: qemu.dts for QEMU; for the handset, the tree decompiled from the factory boot image at build time (not in this repository), as the 32-bit handset kernel's.",
+      "handset": {
+        "factory_boot_sha256": "36adc5df15662da6140e14b81dbd2de4b0701164c2198f99608bee710d4dac0a",
+        "how": "For the handset, kernel/sel4/aarch64/build.py decompiles the base device tree from the factory boot image with dtc. The build stops unless that image has this SHA-256."
+      }
+    },
+    "libsel4/sel4_plat_include/ellis/sel4/plat/api/constants.h": {
+      "why": "A copy of upstream's imx8mm-evk/sel4/plat/api/constants.h.",
+      "copy_of": "libsel4/sel4_plat_include/imx8mm-evk/sel4/plat/api/constants.h"
+    },
+    "src/plat/ellis/wifi/monitor.S": {
+      "from": "kernel/sel4/aarch64/monitor.S",
+      "why": "Four secure-monitor call stubs with fixed MediaTek SiP function IDs, in A64. Assembled for the handset only."
+    },
+    "include/arch/arm/arch/object/ellis_wifi/invoke.h": {
+      "from": "platform/sel4/board/wifi/invoke.h",
+      "why": "ellisWifiInvocation, the 32-bit kernel's: one of four permitted requests becomes one secure-monitor call with fixed arguments. On QEMU the stubs are C functions that fail."
+    },
+    "include/arch/arm/arch/object/ellis_wifi/table.h": {
+      "from": "platform/sel4/board/wifi/table.h",
+      "why": "The four permitted operations and their fixed monitor arguments, the 32-bit kernel's."
+    },
+    "include/arch/arm/arch/object/ellis_timer.h": {
+      "from": "kernel/sel4/aarch64/ellis_timer.h",
+      "why": "ellisTimerAccess: CNTKCTL_EL1.EL0PTEN from the TCB's seL4_TCBFlag_ellisTimer (the EL0 physical timer, PPI 30; the kernel's tick is the virtual timer, PPI 27)."
+    },
+    "include/arch/arm/arch/object/ellis_wifi/power.h": {
+      "from": "platform/sel4/board/wifi/power.h",
+      "why": "The power operations' fixed monitor calls: nine read-only questions (PSCI version and features, SMCCC version, the SPM's firmware status and wake sources), which SPM firmware image to run (0-4), the start of the SPM's resident firmware (MTK_SIP_KERNEL_SPM_VCOREFS_ARGS 0x226: command 0, then command 1 with flags that keep Vcore DVFS off, as Linux's mtk_spmfw_init), and a sleep: the SPM's watchdog and suspend arguments, then PSCI CPU_SUSPEND with MediaTek's suspend state (the cluster powered down), then the SPM's watchdog off. A caller chooses the length in seconds and `how` 0-4: 0 that sleep, 1 PSCI SYSTEM_SUSPEND instead, 2 the core alone powered down and woken by the kernel's tick (no SPM sleep), 3 and 4 as 0 but the resume path resets the SoC on purpose (TOPRGU SWRST) at its EL2 entry or before its return to EL1 (bring-up of the resume path)."
+    },
+    "include/arch/arm/arch/object/ellis_wifi/power_invoke.h": {
+      "from": "kernel/sel4/aarch64/power_invoke.h",
+      "why": "ellisPowerInvocation: makes power.h's calls. For a sleep (PSCI CPU_SUSPEND with MediaTek's suspend state, the CPU powered down): every interrupt but the SPM's disabled at the GIC and both generic timers masked; the GIC's configuration, the timers and the CPU's state (monitor.S moto_power_suspend) saved, and all of it restored after the resume (moto_power_resume, moto_power_resume_el1). On a kernel built for more than one core a sleep is refused unless every other core is parked: ELLIS_POWER_PARK sends each the EllisPark remote call (ellis-park.patch), and a core not waiting for the kernel lock saves its redistributor, timers and CPU state and makes PSCI CPU_OFF, the caller waiting for AFFINITY_INFO to answer OFF; ELLIS_POWER_UNPARK makes CPU_ON of each into moto_power_resume_core with its saved state. A core that does not come back, or never answered a park, is lost: from then on every park and sleep is refused (the kernel's next blocking remote call would wait for it). On QEMU the stubs answer SMC_UNK and no sleep is made."
+    }
+  },
+  "sources": {
+    "kernel/sel4/aarch64/config.cmake": "0872b49c42561ff6c416a76374aae80cddf19c7da542ebd8b1b612bfb641db30",
+    "kernel/sel4/aarch64/linux-svc.patch": "0e8fc3de8d2fc133d482fbb9e276804532f5bd7413bdcd99566d068cccaa4f6d",
+    "platform/sel4/board/kernel-overlay.dts": "shared",
+    "platform/sel4/board/moto-radio-memory.dts": "shared",
+    "platform/sel4/board/qemu.dts": "shared",
+    "platform/sel4/board/gic-single-core.py": "shared",
+    "kernel/sel4/aarch64/ellis-wifi.patch": "87d17dadba89c77c92afb2d6d6832328363eeb35088d970b79ca87180f5b7010",
+    "kernel/sel4/aarch64/monitor.S": "f049a8b3fcc9531250bfbe8403b559c548a03ef68f346e6d3ac30a71e22f9377",
+    "platform/sel4/board/wifi/invoke.h": "shared",
+    "platform/sel4/board/wifi/table.h": "shared",
+    "kernel/sel4/aarch64/ellis-timer.patch": "0600b277fd245c44c15259f7bf46a3ff405be67ce60e1ac9abd8e68ca7795358",
+    "kernel/sel4/aarch64/ellis_timer.h": "610e579765c072164aa08edee1ec602507b6325a0d578071c62f7ff63d964358",
+    "kernel/sel4/aarch64/power_invoke.h": "ed963b8bea5dc75687e4cb662711abf59a5b66a22f49f8136df949a74caf49c8",
+    "platform/sel4/board/wifi/power.h": "8fb8bbca56cfcaf6dfcdde7d71d7e7082474fb68ed3b5815083fbf0ea8a68085",
+    "kernel/sel4/aarch64/ellis-park.patch": "e9756990d1af1335f8b17d8f418d88134bc72b773a33a5a2711e2b825d45d011",
+    "platform/sel4/board/moto64-memory.dts": "59379871753b29f885f072027b690e57ffe6315a308b150d7ad0489d86bab6ed",
+    "platform/sel4/board/qemu64-memory.dts": "18a6f361fc3ec90d81cd9df83fd9be50b088561c85e7313c7bc3a2d8aff94f2c",
+    "kernel/sel4/aarch64/aarch64-8bit-asid.patch": "1fdd4cd9313a4f3dcf2fb2c9768476acdb74e999717cbcd52d91bdbc738f8dc5",
+    "kernel/sel4/aarch64/ellis-dynamic-timer.patch": "e5c4324a5796dcc6abf2e27134afeb7d54e261f331dab7fa89cdc5ccee5b9826",
+    "kernel/sel4/aarch64/gic-v3-mmio.py": "24f9ff9274122a345d77aaa6d3f92c0f6a15aca50852dd6936b8955d613475a9"
+  },
+  "options": {
+    "CMAKE_TOOLCHAIN_FILE": {
+      "value": "upstream's llvm.cmake, in the prepared tree",
+      "expression": "str(src / 'llvm.cmake')",
+      "why": "The toolchain file seL4 ships for clang."
+    },
+    "TRIPLE": {
+      "value": "aarch64-none-elf",
+      "why": "The clang target triple llvm.cmake uses."
+    },
+    "PYTHON3": {
+      "value": "the build's own Python (build/sel4/venv)",
+      "expression": "str(py)",
+      "why": "The interpreter for the kernel's code generators."
+    },
+    "KernelPlatform": {
+      "value": "ellis",
+      "why": "The VioletOS board port; no upstream platform, so no upstream proof configuration."
+    },
+    "KernelSel4Arch": {
+      "value": "aarch64",
+      "why": "64-bit ARM kernel."
+    },
+    "KernelVerificationBuild": {
+      "value": "OFF",
+      "why": "Not a verification build."
+    },
+    "KernelDebugBuild": {
+      "value": "OFF",
+      "why": "No debug syscalls."
+    },
+    "KernelPrinting": {
+      "value": "OFF",
+      "why": "No kernel console."
+    },
+    "KernelIsMCS": {
+      "value": "OFF",
+      "why": "As the default 32-bit kernel."
+    },
+    "KernelMaxNumNodes": {
+      "value": "the board's cores: 4 (QEMU), 8 (handset)",
+      "expression": "cores(target)",
+      "why": "SMP: QEMU runs with four cores; the handset with all eight of the MT6762 (cluster 0's four and cluster 1's), started by the loader with PSCI CPU_ON. No multicore configuration is verified."
+    },
+    "KernelArmExportVCNTUser": {
+      "value": "ON",
+      "why": "User level reads the virtual counter."
+    },
+    "KernelArmExportPTMRUser": {
+      "value": "OFF",
+      "why": "Not exported to every user thread: the kernel does not switch the EL0 physical timer between threads, so any app could cancel or move another thread's wake-up. ellis-timer.patch instead enables it (CNTKCTL_EL1.EL0PTEN) only while a thread with seL4_TCBFlag_ellisTimer runs: the supervisor and its timekeeper."
+    },
+    "KernelArmHypervisorSupport": {
+      "value": "OFF",
+      "why": "The kernel runs at EL1; QEMU virt without virtualization starts there."
+    },
+    "KernelRootCNodeSizeBits": {
+      "value": "16",
+      "why": "The supervisor's root CNode: on AArch64 its device windows, scanout and camera are mapped as 4 KiB frames (no 64 KiB or 1 MiB pages), about 6000 capabilities on QEMU, beyond the default 4096 slots."
+    },
+    "VioletHandsetBoard": {
+      "value": "ON for the handset, OFF for QEMU",
+      "expression": "'ON' if target == 'moto' else 'OFF'",
+      "why": "Selects the handset's 13 MHz timer instead of QEMU virt's 62.5 MHz (src/plat/ellis/config.cmake)."
+    }
+  },
+  "smc": {
+    "functions": [
+      "moto_emi_call",
+      "moto_emi_read_offset",
+      "moto_emi_set_window",
+      "moto_random_words",
+      "moto_power_smc",
+      "moto_power_suspend"
+    ],
+    "why": "The only SMC instructions in the AArch64 kernels: the stubs in monitor.S (the four Wi-Fi calls, moto_power_smc and moto_power_suspend, which only power_invoke.h calls, with power.h's fixed values), handset only. The QEMU kernel has none (the build checks both)."
+  }
+}

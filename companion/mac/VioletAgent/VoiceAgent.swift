@@ -1,0 +1,504 @@
+// Violet's local voice server (companion/mac/voice/violet_voice/host.py):
+// runs VAD, streaming ASR, Smart-Turn, and Phonon TTS on MLX, and routes turns
+// to Local Inkling 2 Mini (default) or Local Inkling + Codex CLI (when signed in).
+import AppKit
+import Foundation
+
+/// The companion owns one speech model process. A worker's stdin/stdout pipes
+/// and its private model socket connection end independently of other phones.
+private final class SpeechDaemon {
+    static let shared = SpeechDaemon()
+    private var process: Process?
+    private var socket: URL?
+    private var lifetime: Pipe?
+    private var observer: NSObjectProtocol?
+    var processID: pid_t? {
+        guard let process, process.isRunning else { return nil }
+        return process.processIdentifier
+    }
+    var isRunning: Bool { process?.isRunning == true }
+
+    func shutdown() {
+        lifetime?.fileHandleForWriting.closeFile()
+        lifetime = nil
+        if let process, process.isRunning { process.terminate() }
+        process = nil
+        socket = nil
+    }
+
+    /// `log` takes the daemon's stderr, started afresh with each daemon: a model that runs out of memory
+    /// says so there, and nowhere the voice server can see.
+    func endpoint(repo: URL, python: URL, log: URL? = nil) throws -> URL {
+        if process?.isRunning == true, let socket { return socket }
+        // Darwin's sockaddr_un.sun_path is 104 bytes, shorter than many
+        // Application Support and TMPDIR paths. Use a private directory.
+        let directory = URL(fileURLWithPath: "/tmp").appendingPathComponent("violet-voice-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
+                                               attributes: [.posixPermissions: 0o700])
+        let socket = directory.appendingPathComponent("models.sock")
+        let parentPipe = Pipe()
+        let child = Process()
+        child.executableURL = python
+        child.arguments = ["-m", "violet_voice.model_daemon", socket.path]
+        child.currentDirectoryURL = repo.appendingPathComponent("companion/mac/voice")
+        var environment = ProcessInfo.processInfo.environment
+        environment["HF_HUB_OFFLINE"] = "1"
+        environment["PYTHONDONTWRITEBYTECODE"] = "1"
+        environment.merge(AgentIsolation.speechCache(python.deletingLastPathComponent().deletingLastPathComponent())) { _, new in new }
+        child.environment = environment
+        child.standardInput = parentPipe
+        child.standardOutput = FileHandle.nullDevice
+        if let log {
+            FileManager.default.createFile(atPath: log.path, contents: nil)
+            child.standardError = (try? FileHandle(forWritingTo: log)) ?? FileHandle.nullDevice
+        }
+        child.terminationHandler = { [weak self] process in
+            DispatchQueue.main.async {
+                if self?.process === process {
+                    self?.process = nil
+                    self?.lifetime = nil
+                }
+                try? FileManager.default.removeItem(at: directory)
+            }
+        }
+        do { try child.run() } catch {
+            try? FileManager.default.removeItem(at: directory)
+            throw error
+        }
+        process = child
+        lifetime = parentPipe
+        self.socket = socket
+        if observer == nil {
+            observer = NotificationCenter.default.addObserver(
+                forName: NSApplication.willTerminateNotification, object: nil, queue: .main
+            ) { [weak self] _ in self?.lifetime?.fileHandleForWriting.closeFile() }
+        }
+        return socket
+    }
+}
+
+final class VoiceAgent: VoiceBackend {
+    var onBus: ([String: Any]) -> Void = { _ in }
+    var onControl: ([String: Any]) -> Void = { _ in }
+    var onPCM: (UInt32, Data) -> Void = { _, _ in }
+    var onCall: (Int, String, [String: Any]) -> Void = { _, _, _ in }
+    var onPhoneBuild: ((Int, String, Int, String?) -> Void)?
+    var onBuild: (Int, String) -> Void = { _, _ in }
+    var onBuildUpdate: (Int, String) -> Void = { _, _ in }
+    var onBuildCancel: (Int) -> Void = { _ in }
+    /// What the owner reads: one plain sentence. The cause goes to `onDiagnostic`.
+    var onFailed: (String) -> Void = { _ in }
+    /// Technical detail (a status code, the system's error), for the log only.
+    var onDiagnostic: (String) -> Void = { _ in }
+    var onStateChange: () -> Void = {}
+
+    static let ranOutOfMemory = "Speech ran out of memory."
+    static let stoppedUnexpectedly = "Speech stopped unexpectedly. Try starting it again."
+    static let couldNotStart = "Speech could not start. Try again."
+
+    static func stopSharedModels() { SpeechDaemon.shared.shutdown() }
+
+    /// Starts the process that holds the speech models, if it is not running, with no phone's voice server: the
+    /// Mac's own start. Returns its socket. It loads nothing until asked (`violet_voice.warm`, or a voice server).
+    static func startSharedModels(repo: URL, support: URL?) throws -> URL {
+        guard let env = environment(repo: repo, support: support) else { throw SharedModelsError.notInstalled }
+        return try SpeechDaemon.shared.endpoint(repo: repo, python: env.appendingPathComponent("bin/python"),
+                                                log: support?.appendingPathComponent("speech-models.log"))
+    }
+    enum SharedModelsError: Error { case notInstalled }
+    static var speechDaemonPID: pid_t? { SpeechDaemon.shared.processID }
+    static var speechDaemonRunning: Bool { SpeechDaemon.shared.isRunning }
+    var isRunning: Bool { process?.isRunning == true }
+    var configuredTTSRepo: String { ProcessInfo.processInfo.environment["VIOLET_TTS"] ?? LocalModelInventory.defaultTTSRepo }
+    private(set) var activeVoice: String?
+    private(set) var loadSeconds: [String: Double] = [:]
+    private(set) var startupDetail: String?
+    private(set) var hearingSpeech = false
+
+    private var process: Process?
+    /// the voice server's stderr, started afresh with each start
+    var voiceLog: URL?
+    /// the speech daemon's stderr, and how much of it was already there when this voice server started
+    var daemonLog: URL?
+    var daemonLogStart: UInt64 = 0
+    private var reportedSpeechMemoryFailure = false
+    private var input: FileHandle?
+    private var buffer = Data()
+    private let queue = DispatchQueue(label: "violet-voice-in")
+
+    private(set) var ready = false
+
+    /// Python environment for the voice server (MLX, VAD/ASR/TTS models):
+    /// VOICE_ENV, Application Support/Violet Agent/voice-env, build/voice-env, or legacy build/rose-env.
+    static func environment(repo: URL, support: URL? = nil) -> URL? {
+        var candidates: [URL] = []
+        let env = ProcessInfo.processInfo.environment
+        if let custom = env["VOICE_ENV"] ?? env["ROSE_ENV"] {
+            candidates.append(URL(fileURLWithPath: custom))
+        }
+        if let support {
+            candidates.append(support.appendingPathComponent("voice-env"))
+        }
+        if AgentIsolation.isIsolated {
+            return candidates.first { FileManager.default.isExecutableFile(atPath: $0.appendingPathComponent("bin/python").path) }
+        }
+        if let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
+            candidates.append(appSupport.appendingPathComponent("Violet Agent/voice-env"))
+        }
+        candidates.append(repo.appendingPathComponent("build/voice-env"))
+        candidates.append(repo.appendingPathComponent("build/rose-env"))
+        return candidates.first { FileManager.default.isExecutableFile(atPath: $0.appendingPathComponent("bin/python").path) }
+    }
+
+    func start(
+        repo: URL,
+        support: URL? = nil,
+        workspace: URL,
+        profile: URL,
+        name: String,
+        voice: String?,
+        log: URL,
+        login: CodexLogin?,
+        antigravityLogin: AntigravityLogin? = nil,
+        claudeLogin: ClaudeCodeLogin? = nil,
+        assistant: AgentBackendKind,
+        nanoPort: Int,
+        emulatorTools: Bool = false,
+        accountSince: Date? = nil
+    ) -> Bool {
+        guard let env = VoiceAgent.environment(repo: repo, support: support) else {
+            onFailed("Download voice models to run Violet on this Mac.")
+            return false
+        }
+        voiceLog = log
+        reportedSpeechMemoryFailure = false
+        let p = Process()
+        p.executableURL = env.appendingPathComponent("bin/python")
+        let socket: URL
+        let modelsLog = support?.appendingPathComponent("speech-models.log")
+        do { socket = try SpeechDaemon.shared.endpoint(repo: repo, python: env.appendingPathComponent("bin/python"), log: modelsLog) }
+        catch {
+            onDiagnostic("could not start the shared speech models: \(error.localizedDescription)")
+            onFailed(Self.couldNotStart)
+            return false
+        }
+        let assistantArg: String = {
+            switch assistant {
+            case .codex: return "codex"
+            case .claude: return "claude"
+            case .antigravity: return "antigravity"
+            default: return login == nil ? "local" : "hybrid"
+            }
+        }()
+        let isLocalOnly = assistant != .antigravity && assistant != .claude && login == nil
+        // Only what the daemon says from here on is evidence about this start.
+        daemonLog = modelsLog
+        daemonLogStart = modelsLog.flatMap { (try? FileManager.default.attributesOfItem(atPath: $0.path)[.size] as? NSNumber)?.uint64Value } ?? 0
+        var args = [
+            repo.appendingPathComponent("companion/mac/voice/violet_voice/host.py").path,
+            "--profile", profile.path,
+            "--model-socket", socket.path,
+            "--name", name,
+            "--assistant", assistantArg,
+            "--conversation-context-required",
+        ]
+        if let voice { args += ["--voice", voice] }
+        if isLocalOnly { args.append("--local-only") }
+        if emulatorTools { args.append("--emulator-tools") }
+        // for a journal that has not seen a ChatGPT account yet: what is older was said under another one
+        if let accountSince { args += ["--account-since", String(accountSince.timeIntervalSince1970)] }
+        args += ["--nano-port", String(nanoPort)]
+        p.arguments = args
+
+        var environment: [String: String] = {
+            switch assistant {
+            case .antigravity: return antigravityLogin?.environment ?? ProcessInfo.processInfo.environment
+            case .claude: return claudeLogin?.environment ?? ProcessInfo.processInfo.environment
+            default: return login?.environment ?? ProcessInfo.processInfo.environment
+            }
+        }()
+        if assistant == .antigravity, let antigravityLogin {
+            environment.removeValue(forKey: "VIOLET_LOCAL_ONLY")
+            environment["VIOLET_AGY_BIN"] = antigravityLogin.binary
+            if let node = CodexLogin.node(environment: environment) { environment["VIOLET_NODE_BIN"] = node }
+        } else if assistant == .claude, let claudeLogin {
+            environment.removeValue(forKey: "VIOLET_LOCAL_ONLY")
+            environment["VIOLET_CLAUDE_BIN"] = claudeLogin.binary
+            if let node = CodexLogin.node(environment: environment) { environment["VIOLET_NODE_BIN"] = node }
+        } else if let login {
+            environment.removeValue(forKey: "VIOLET_LOCAL_ONLY")
+            environment["VIOLET_CODEX_BIN"] = login.binary
+            if let node = CodexLogin.node(environment: environment) { environment["VIOLET_NODE_BIN"] = node }
+            environment["VIOLET_CODEX_WRAPPER"] = repo.appendingPathComponent("companion/mac/voice/codex.sh").path
+        } else {
+            environment["VIOLET_LOCAL_ONLY"] = "1"
+        }
+        if emulatorTools {
+            environment["VIOLET_EMULATOR_CAPABILITY"] = "1"
+        } else {
+            environment.removeValue(forKey: "VIOLET_EMULATOR_CAPABILITY")
+        }
+        environment["VIOLET_NANO_PORT"] = String(nanoPort)
+        environment["VIOLET_GH_BIN"] = AgentSetupTool.githubCLI
+        environment["PYTHONUNBUFFERED"] = "1"
+        environment["HF_HUB_OFFLINE"] = "1"
+        environment["PYTHONDONTWRITEBYTECODE"] = "1"
+        environment["VIOLET_WORKSPACE"] = workspace.path
+        environment.merge(AgentIsolation.speechCache(env)) { _, new in new }
+        p.environment = environment
+
+        let inPipe = Pipe(), outPipe = Pipe()
+        p.standardInput = inPipe
+        p.standardOutput = outPipe
+        FileManager.default.createFile(atPath: log.path, contents: nil)
+        p.standardError = (try? FileHandle(forWritingTo: log)) ?? FileHandle.nullDevice
+        outPipe.fileHandleForReading.readabilityHandler = { [weak self] h in
+            let d = h.availableData
+            DispatchQueue.main.async { self?.received(d) }
+        }
+        p.terminationHandler = { [weak self] proc in
+            DispatchQueue.main.async {
+                guard let self, self.process === proc else { return }
+                self.ended(status: proc.terminationStatus)
+            }
+        }
+        do { try p.run() } catch {
+            onDiagnostic("could not start the voice server: \(error.localizedDescription)")
+            onFailed(Self.couldNotStart)
+            return false
+        }
+        process = p
+        input = inPipe.fileHandleForWriting
+        (stopsTold, stopsHeard) = (0, 0)
+        activeVoice = voice ?? "zoey"
+        loadSeconds = [:]
+        startupDetail = "Starting the local voice runtime"
+        hearingSpeech = false
+        onStateChange()
+        return true
+    }
+
+    private func frame(_ kind: UInt8, _ data: Data) {
+        var head = Data([kind])
+        var n = UInt32(data.count).bigEndian
+        head.append(Data(bytes: &n, count: 4))
+        let h = input
+        queue.async { try? h?.write(contentsOf: head + data) }
+    }
+
+    private func command(_ c: [String: Any]) {
+        guard let d = try? JSONSerialization.data(withJSONObject: c) else { return }
+        frame(1, d)
+    }
+
+    /// The phone's microphone is quiet (speech a metre away peaks near -35 dBFS),
+    /// and VAD/ASR expect a headset-like level: follow the recent peak and raise
+    /// speech to about -12 dBFS, at most 20x.
+    private var recentPeak: Float = 0.01
+    private var gain: Float = 8
+
+    func feed(_ pcm: Data) {
+        guard ready else { return }
+        var out = Data(count: pcm.count)
+        var peak: Float = 0
+        let g = gain
+        pcm.withUnsafeBytes { raw in
+            out.withUnsafeMutableBytes { dst in
+                let s = raw.bindMemory(to: Int16.self), d = dst.bindMemory(to: Int16.self)
+                for i in 0..<s.count {
+                    let v = Float(Int16(littleEndian: s[i]))
+                    peak = max(peak, abs(v) / 32768)
+                    d[i] = Int16(max(-32767, min(32767, v * g))).littleEndian
+                }
+            }
+        }
+        // Zero-filled silence (the phone's gate is shut) says nothing about the room: hold the gain.
+        if peak > 0 { recentPeak = max(peak, recentPeak * 0.97) }
+        gain = min(20, 0.25 / max(recentPeak, 0.0125))
+        frame(3, out)
+    }
+
+    func phone(online: Bool) { command(["cmd": "phone", "online": online]) }
+    func setListening(_ listening: Bool, explicitToggle: Bool, endSession: Bool) {}
+    func client(_ msg: [String: Any]) { command(["cmd": "client", "msg": msg]) }
+    func readAloud(_ text: String) -> Bool {
+        guard ready else { return false }
+        command(["cmd": "read_aloud", "text": text])
+        return true
+    }
+    func text(_ t: String, origin: TurnOrigin) { command(["cmd": "text", "text": t, "origin": origin.rawValue]) }
+    /// Replaces provider context with the current device's active chat only.
+    func setConversation(_ lines: [[String: Any]]) {
+        command(["cmd": "conversation", "lines": lines])
+    }
+    /// The model and thinking of every ChatGPT turn from here on; only ChatGPT mode takes it.
+    func setChatModel(_ route: ModelRoute) {
+        guard input != nil, route != chatModel else { return }
+        chatModel = route
+        chatModelSeq += 1
+        command(["cmd": "chat_model", "model": route.model, "effort": route.effort ?? NSNull(), "seq": chatModelSeq])
+    }
+    /// the number of the last choice sent; its `chat_model` event says the worker has it
+    private(set) var chatModelSeq = 0
+    private var chatModel: ModelRoute?
+    /// The worker does it at once and says so in its own order: all that comes before that is of before the stop.
+    func interrupt() {
+        guard input != nil else { return }
+        stopsTold += 1
+        command(["cmd": "interrupt", "stop": stopsTold])
+    }
+    func hush() { command(["cmd": "hush"]) }
+    private var stopsTold = 0, stopsHeard = 0
+    private var stopping: Bool { stopsHeard < stopsTold }
+    func instructionSettings() { command(["cmd": "instructions"]) }
+    func rename(_ name: String) { command(["cmd": "rename", "name": name]) }
+    func answer(_ id: Int, _ result: [String: Any]) { command(["cmd": "answer", "id": id, "result": result]) }
+    func buildProgress(_ task: Int, _ detail: String) { command(["cmd": "build_progress", "task": task, "detail": detail]) }
+    func announceSlowBuild(_ task: Int, text: String) {
+        command(["cmd": "slow_build", "task": task, "text": text])
+    }
+    func buildDone(_ task: Int, status: String, result: String) {
+        command(["cmd": "build_done", "task": task, "status": status, "result": result])
+    }
+
+    private func received(_ d: Data) {
+        buffer.append(d)
+        while buffer.count >= 5 {
+            let b = [UInt8](buffer.prefix(5))
+            let n = Int(b[1]) << 24 | Int(b[2]) << 16 | Int(b[3]) << 8 | Int(b[4])
+            guard buffer.count >= 5 + n else { return }
+            let body = buffer.subdata(in: buffer.startIndex + 5 ..< buffer.startIndex + 5 + n)
+            buffer.removeSubrange(buffer.startIndex ..< buffer.startIndex + 5 + n)
+            if b[0] == 2, body.count >= 4 {
+                let seg = body.prefix(4).withUnsafeBytes { $0.loadUnaligned(as: UInt32.self) }
+                if !stopping { onPCM(UInt32(littleEndian: seg), body.dropFirst(4)) }
+            } else if b[0] == 1, let e = try? JSONSerialization.jsonObject(with: body) as? [String: Any] {
+                event(e)
+            }
+        }
+    }
+
+    /// The voice server exited. Its log and the speech daemon's are read here, once, and nowhere else:
+    /// a line in a log says nothing about a later, unrelated error while the server is still running.
+    func ended(status: Int32) {
+        ready = false
+        hearingSpeech = false
+        onStateChange()
+        onDiagnostic("voice server stopped (status \(status))")
+        guard !reportedSpeechMemoryFailure else { return }  // it already said why
+        let evidence = [voiceLog.map { Self.tail(of: $0) }, daemonLog.map { Self.tail(of: $0, from: daemonLogStart) }].compactMap { $0 }
+        if evidence.contains(where: LocalModelFailure.speechMemoryEvidence) {
+            reportedSpeechMemoryFailure = true
+            onFailed(Self.ranOutOfMemory)
+        } else {
+            onFailed(Self.stoppedUnexpectedly)
+        }
+    }
+
+    /// The last 64 KB of a log, no earlier than `start`.
+    static func tail(of log: URL, from start: UInt64 = 0) -> String {
+        guard let handle = try? FileHandle(forReadingFrom: log) else { return "" }
+        defer { try? handle.close() }
+        guard let size = try? handle.seekToEnd(), size > start else { return "" }
+        try? handle.seek(toOffset: max(start, size > 65536 ? size - 65536 : 0))
+        return String(decoding: (try? handle.readToEnd()) ?? Data(), as: UTF8.self)
+    }
+
+    /// One event from the voice server.
+    func event(_ e: [String: Any]) {
+        switch e["ev"] as? String {
+        case "bus":
+            guard var m = e["msg"] as? [String: Any] else { return }
+            if stopping { m["late"] = true }
+            switch m["kind"] as? String {
+            case "stopped":
+                stopsHeard = max(stopsHeard, m["stop"] as? Int ?? stopsTold)
+                return
+            case "ready":
+                ready = true
+                startupDetail = nil
+                hearingSpeech = false
+                if let loads = m["load_s"] as? [String: Any] {
+                    var parsed: [String: Double] = [:]
+                    for (k, v) in loads {
+                        if let d = v as? Double { parsed[k] = d }
+                        else if let n = v as? NSNumber { parsed[k] = n.doubleValue }
+                    }
+                    loadSeconds = parsed
+                }
+                onStateChange()
+            case "status":
+                if m["state"] as? String == "loading", let detail = m["detail"] as? String {
+                    startupDetail = detail
+                    onStateChange()
+                }
+            case "error":
+                // Judged by the event's own words only. While starting, a memory failure is reported once
+                // and the event goes no further, so no general "could not start" replaces it. Once ready,
+                // an error is an ordinary failed turn and nothing is torn down.
+                if !ready, LocalModelFailure.speechMemoryEvidence(m["message"] as? String ?? "") {
+                    onDiagnostic("speech models out of memory: \(m["message"] ?? "")")
+                    if !reportedSpeechMemoryFailure {
+                        reportedSpeechMemoryFailure = true
+                        hearingSpeech = false
+                        onStateChange()
+                        onFailed(Self.ranOutOfMemory)
+                    }
+                    return
+                }
+            case "voice":
+                if let voice = m["voice"] as? String, !voice.isEmpty {
+                    activeVoice = voice
+                    onStateChange()
+                }
+            case "speech_start":
+                if !hearingSpeech {
+                    hearingSpeech = true
+                    onStateChange()
+                }
+            case "partial":
+                let hasText = !(m["text"] as? String ?? "").isEmpty
+                if hasText != hearingSpeech {
+                    hearingSpeech = hasText
+                    onStateChange()
+                }
+            case "turn_end", "user_turn", "barge":
+                if hearingSpeech {
+                    hearingSpeech = false
+                    onStateChange()
+                }
+            default:
+                break
+            }
+            onBus(m)
+        case "control":
+            if let m = e["msg"] as? [String: Any] { onControl(m) }
+        case "call":
+            let name = e["name"] as? String ?? ""
+            var args = e["args"] as? [String: Any] ?? [:]
+            if stopping, name == "phone" { args["late"] = true }
+            onCall(e["id"] as? Int ?? 0, name, args)
+        case "build":
+            let task = e["task"] as? Int ?? 0, request = e["request"] as? String ?? ""
+            if let turn = e["phone_turn"] as? Int, let onPhoneBuild {
+                onPhoneBuild(task, request, turn, e["target_package"] as? String)
+            } else { onBuild(task, request) }
+        case "build_update":
+            onBuildUpdate(e["task"] as? Int ?? 0, e["instruction"] as? String ?? "")
+        case "build_cancel":
+            onBuildCancel(e["task"] as? Int ?? 0)
+        default:
+            break
+        }
+    }
+
+    func terminate() {
+        if process?.isRunning == true { process?.terminate() }
+        input = nil
+        ready = false
+        hearingSpeech = false
+        onStateChange()
+    }
+
+    deinit { terminate() }
+}
