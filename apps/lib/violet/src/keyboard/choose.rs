@@ -44,13 +44,14 @@ fn rows(of: Key, emoji: bool, page: Page) -> Vec<(Row, Act)> {
 }
 
 impl Choose {
-    pub fn open(of: Key, emoji: bool, page: Page, f: &Typography, now: Instant) -> Choose {
+    /// A finger has come down on that sign: its menu opens as it lifts, or when it has stayed.
+    pub fn new(of: Key, emoji: bool, page: Page, f: &Typography, now: Instant) -> Choose {
         let (rows, acts): (Vec<Row>, Vec<Act>) = rows(of, emoji, page).into_iter().unzip();
         let (_, x, y, w, h) = *signs().iter().find(|s| s.0 == of).unwrap_or(&signs()[0]);
         glass::over::claims();
         // (its tone is said as it is drawn: that may be another page's)
         let key = Shape::round([x + (w - SPOT) / 2.0, y + (h - SPOT) / 2.0, SPOT, SPOT], 0);
-        let menu = Menu::open(f, rows, key, [x, y, w, h], y + h / 2.0 - OVER_SIGN);
+        let menu = Menu::new(f, rows, key, [x, y, w, h], y + h / 2.0 - OVER_SIGN);
         Choose { menu, acts, of, at: now }
     }
     /// Nobody has asked for this keyboard for so long: its page is another one, or uses it no more. What stood there then has gone, and takes no touch.
@@ -59,10 +60,11 @@ impl Choose {
     }
     /// A touch (points of the glass). What it chose.
     pub fn touch(&mut self, kind: u16, x: f32, y: f32) -> Option<Act> {
+        let went = self.menu.goes();
         match self.menu.touch(kind, x, y) {
-            Did::Nothing => None,
+            // (its key again, as it went back: it is there once more)
+            Did::Nothing => { if went && !self.menu.goes() { glass::over::claims() } None }
             Did::Left => { self.menu.closes(); glass::over::ends(); None }
-            // (it stays for a moment, so that one sees what one chose)
             Did::Chose(n) => { glass::over::ends(); self.acts.get(n).copied() }
         }
     }

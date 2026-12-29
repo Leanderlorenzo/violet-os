@@ -30,8 +30,8 @@
     };
     /* 256 MiB kernel RAM: 64 MiB at 0xc0000000..0xc4000000 (keeps PHYS_BASE_RAW=0xc0000000
      * and ROOT_PA=0xc0400000 unchanged; 32 MiB untyped at 0xc2000000 holds PROCMGR_BITS=20
-     * CSpace) plus 192 MiB at 0xf4000000..0x100000000 (48 MiB clear of Camera DMA at
-     * 0xf0000000..0xf1000000 and < 4 GiB for 32-bit DWC3 USB DMA; gives 64 MiB shared ram
+     * CSpace) plus 192 MiB at 0xf4000000..0x100000000 (clear of Camera's previews at
+     * 0xf0000000..0xf0c00000 and < 4 GiB for 32-bit DWC3 USB DMA; gives 64 MiB shared ram
      * + 64 MiB OPEN_KERNEL_BITS=26 for 12 x 4 MiB app kernel slices). */
     memory@c0000000 {
         device_type = "memory";

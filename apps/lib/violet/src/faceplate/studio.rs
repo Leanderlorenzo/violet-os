@@ -258,8 +258,7 @@ pub fn search(cv: &mut Canvas, f: &Typography, x: f32, y: f32, w: f32, placehold
 /// 3b48da0 interactions.scrollEdge, os/scrolledge.js) THE SCROLL EDGE, iOS 27's soft scroll edge.
 /// What scrolls runs on under the foot to the screen's bottom edge (an application draws it there,
 /// unclipped by its foot) and the places, the player and the keys float over it, nothing behind
-/// them. Over the last of it the page's ground comes in along iOS's own profile
-/// (`scroll_edge::foot::CURVE`, flat where it begins and where it is whole: no row shows either), by `k`
+/// them. Over the last of it the page's ground comes in along the one course every edge has (faceplate/edges.rs), by `k`
 /// (0 when nothing more is under it: `foot_share`). A blend a pixel, no blur; within the canvas's clip.
 /// Draw it after what scrolls and before the foot. (25 December, the owner, of the canvas' 233 and 236: "this
 /// weird white edge around them … ugly"; "in terms of the fade at the bottom 234 looks fine": from
@@ -275,15 +274,15 @@ pub fn foot_edge_down(cv: &mut Canvas, top: f32, deep: f32, k: f32) {
     foot_edge_between(cv, top - FOOT_EDGE, top + deep, k);
     if k > 0.0 {
         let r = Rect::new(0, d(top + deep), cv.w as i32, cv.h as i32);
-        ground_band(cv, r.y0 as f32 / SCALE, r.y1 as f32 / SCALE, &[(0.0, 1.0), (1.0, 1.0)], k);
+        let clip = cv.clip().intersect(r);
+        (clip.y0..clip.y1).for_each(|y| cv.blend_span_weight(y, clip.x0, clip.x1, GROUND, (k * 256.0).round() as u32));
     }
 }
 
 /// The foot's edge over a view that cannot run on under its foot (a web page that ends at the
-/// bar): the same profile from `from` to `to`, the ground full at `to`.
+/// bar): the same course from `from` to `to`, the ground full at `to`.
 pub fn foot_edge_between(cv: &mut Canvas, from: f32, to: f32, k: f32) {
-    use super::interactions::scroll_edge::foot::{CURVE, DEPTH};
-    ground_band(cv, from, to, &CURVE, DEPTH * k);
+    super::edges::between(cv, from, to, k);
 }
 
 /// How much of the foot's edge shows for a page scrolled `off` of `max`: only while something is
@@ -292,55 +291,6 @@ pub fn foot_edge_between(cv: &mut Canvas, from: f32, to: f32, k: f32) {
 /// Since the 27th there is one again, short and never whole: faceplate/edges.rs.)
 pub fn foot_share(off: f32, max: f32) -> f32 {
     ((max - off) / super::interactions::scroll_edge::APPEARS).clamp(0.0, 1.0)
-}
-
-/// The share of the ground at `u` along a curve of stops, straight lines between them.
-pub fn edge_share(curve: &[(f32, f32)], u: f32) -> f32 {
-    let u = u.clamp(0.0, 1.0);
-    for w in curve.windows(2) {
-        let ((a, va), (b, vb)) = (w[0], w[1]);
-        if u <= b {
-            return va + (vb - va) * (u - a) / (b - a).max(1e-6);
-        }
-    }
-    curve.last().map_or(0.0, |c| c.1)
-}
-
-/// The ground laid over the rows from `from` (u = 0, logical) to `to` (u = 1, the edge), a row's
-/// share `depth` × the curve at its middle; within the clip.
-fn ground_band(cv: &mut Canvas, from: f32, to: f32, curve: &[(f32, f32)], depth: f32) {
-    if depth <= 0.0 {
-        return;
-    }
-    let clip = cv.clip();
-    let (a, b) = (from * SCALE, to * SCALE);
-    let (y0, y1) = ((a.min(b).floor() as i32).max(clip.y0).max(0), (a.max(b).ceil() as i32).min(clip.y1).min(cv.h as i32));
-    let (x0, x1) = (clip.x0.max(0) as usize, (clip.x1.max(0) as usize).min(cv.w));
-    if y1 <= y0 || x1 <= x0 {
-        return;
-    }
-    let ground = cv.toned(GROUND);
-    let g = [((ground >> 16) & 255) as i32, ((ground >> 8) & 255) as i32, (ground & 255) as i32];
-    for y in y0..y1 {
-        let u = (y as f32 + 0.5 - a) / (b - a);
-        let w = (depth * edge_share(curve, u) * 256.0).round() as i32;
-        if w <= 0 {
-            continue;
-        }
-        let row = &mut cv.px[y as usize * cv.w + x0..y as usize * cv.w + x1];
-        if w >= 256 {
-            row.fill(ground);
-            continue;
-        }
-        for p in row.iter_mut() {
-            let c = *p;
-            let (r, gg, bb) = (((c >> 16) & 255) as i32, ((c >> 8) & 255) as i32, (c & 255) as i32);
-            let r = r + (((g[0] - r) * w) >> 8);
-            let gg = gg + (((g[1] - gg) * w) >> 8);
-            let bb = bb + (((g[2] - bb) * w) >> 8);
-            *p = 0xFF00_0000 | ((r as u32) << 16) | ((gg as u32) << 8) | bb as u32;
-        }
-    }
 }
 
 /// How far over the top of the foot its edge reaches (`foot_edge`): above it nothing is touched; and where the ground is
@@ -459,11 +409,11 @@ mod tests {
     use super::*;
 
     /// The column down a page of black under the foot's edge, at full strength.
-    fn column() -> Vec<u32> {
+    fn column() -> Vec<f32> {
         let mut cv = Canvas::new(720, 1600);
         cv.fill(Rect::new(0, 0, 720, 1600), INK);
         foot_edge(&mut cv, 732.0, 1.0); // the places' top
-        (0..1600).map(|y| cv.px[y * 720 + 360] & 255).collect()
+        (0..1600).map(|y| cv.px[y * 720..][..720].iter().map(|p| (p & 255) as f32).sum::<f32>() / 720.0).collect()
     }
 
     /// (items 40 and 8: "no hard edge") On black, the worst case, no row of the scroll edge stands
@@ -473,16 +423,16 @@ mod tests {
     fn scroll_edges_have_no_line() {
         let foot = column();
         let start = (super::super::edges::Page::new().foot_there(732.0, 1.0).clear().1 * SCALE) as usize;
-        assert!(foot[..start].iter().all(|&v| v == 0), "nothing above the edge is touched");
-        assert!(foot[start] <= 1 && foot[start + 1] <= 1, "where the foot's edge begins: {:?}", &foot[start..start + 4]);
-        // four fifths of the page are still there where the bar begins, and at the glass a tenth
+        assert!(foot[..start].iter().all(|&v| v == 0.0), "nothing above the edge is touched");
+        assert!(foot[start] <= 0.1 && foot[start + 1] <= 0.1, "where the foot's edge begins: {:?}", &foot[start..start + 4]);
+        // half of the page is still there where the bar begins, an eighth less of it twelve before that, and beside the middle of a key nothing
         let at = |y: f32| foot[(y * SCALE) as usize];
-        assert!((36..=54).contains(&at(732.0)) && (215..=230).contains(&at(771.0)) && (226..=231).contains(&foot[1599]), "{} {} {}", at(732.0), at(771.0), foot[1599]);
-        let steps = foot.windows(2).map(|w| w[1] as i32 - w[0] as i32).collect::<Vec<_>>();
-        assert!(steps.iter().all(|&s| (0..=5).contains(&s)), "the foot rises smoothly: {:?}", steps.iter().max());
+        assert!((26.0..=42.0).contains(&at(720.0)) && (125.0..=150.0).contains(&at(732.0)) && at(758.0) >= 254.0 && foot[1599] == 255.0, "{} {} {}", at(720.0), at(732.0), at(758.0));
+        let steps = foot.windows(2).map(|w| w[1] - w[0]).collect::<Vec<_>>();
+        assert!(steps.iter().all(|&s| (-0.06..=5.0).contains(&s)), "the foot rises smoothly: {steps:?}");
         // the slope itself never jumps (a jump in slope is the line the eye finds in a gradient)
-        let bends = steps.windows(9).map(|w| (w[8] - w[0]).abs()).max().unwrap();
-        assert!(bends <= 2, "the foot's slope bends softly: {bends}");
+        let bends = steps.windows(9).map(|w| (w[8] - w[0]).abs()).fold(0.0, f32::max);
+        assert!(bends <= 1.6, "the foot's slope bends softly: {bends}");
     }
 
     /// The foot's edge shows only while something is under it, and comes in over `APPEARS` of scrolling.

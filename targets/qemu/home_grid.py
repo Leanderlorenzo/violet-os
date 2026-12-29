@@ -1,10 +1,10 @@
 """Tap locations for the vertical Faceplate bento Home, in output pixels."""
 
-ORDER = ["music", "locomo", "recorder", "calculator", "compass", "notes", "maps",
+ORDER = ["music", "locomo", "recorder", "camera", "calculator", "compass", "notes", "maps",
          "arcade", "chess", "meld", "health", "pixels",
          "violet-repos", "store", "settings", "community", "ladybird", "missions"]
 STUDIO_ORDER = [
-    "missions", "store", "osstore", "violet-repos", "arcade", "settings", "locomo", "music",
+    "missions", "store", "osstore", "violet-repos", "arcade", "settings", "camera", "locomo", "music",
     "recorder", "compass", "calculator", "notes", "faceplate-notes", "health",
     "myviolet", "maps", "chess", "meld", "hypernova", "moonlander", "pixels",
     "community", "ladybird",
@@ -14,12 +14,12 @@ STEP, LEFT, TOP, SEAM = 170, 24, 80, 8
 ON_HOME = {
     "music", "locomo", "recorder", "calculator", "compass", "notes",
     "faceplate-notes", "maps", "arcade", "health", "pixels", "store",
-    "violet-repos", "settings", "missions", "violet3d", "abi64", "sounds",
+    "violet-repos", "settings", "missions", "camera", "violet3d", "abi64", "sounds",
 }
 STUDIO_ON_HOME = {
     "missions", "music", "locomo", "recorder", "calculator", "compass", "notes",
     "faceplate-notes", "arcade", "health", "store", "osstore", "violet-repos", "settings",
-    "myviolet", "bitchat", "violet3d", "abi64", "sounds",
+    "myviolet", "bitchat", "camera", "violet3d", "abi64", "sounds",
 }
 GAMES = {"chess", "meld", "hypernova", "moonlander", "orbit", "stack", "bastion", "skybreak", "violetcity"}
 

@@ -9,6 +9,11 @@
 //! sees `W_FRAMES` advance by at most one while it copies has a whole frame:
 //! the slot it copies is not written again for two more frames.
 //!
+//! A board may also hold one frame of the sensor's full size, a still
+//! (`W_STILL`): the Open Runtime numbers a request, Camera answers it with the
+//! frame's place and size, and leaves that memory alone until `W_STILL_DONE`
+//! names it.
+//!
 //! Frames are raw Bayer, as the sensor delivers them. Each board's backend
 //! (targets/*/camera.rs) supplies the same functions; this file keeps the
 //! state, the shared page, auto-exposure and the developer requests.
@@ -21,6 +26,17 @@ pub mod shared {
     pub const W_WANT: usize = 0;
     /// Written by the Open Runtime: 0 = rear camera, 1 = front selfie camera.
     pub const W_FACING: usize = 1;
+    /// Written by the Open Runtime: the number of the still it wants (0: none
+    /// yet), and of the last one it is done with.
+    pub const W_STILL: usize = 2;
+    pub const W_STILL_DONE: usize = 3;
+    /// Written by the Open Runtime: the number of the place somebody touched in the
+    /// picture (0: none), where it is (x and y << 16, 0..=1023 across and down the frame
+    /// as the sensor lies), and how much lighter it is wanted, in eighths of a stop (i32).
+    /// A board that sets exposure and focus itself looks there (camera.rs `look`).
+    pub const W_POINT: usize = 4;
+    pub const W_POINT_AT: usize = 5;
+    pub const W_LIGHTER: usize = 6;
     /// Written by Camera.
     pub const W_MAGIC: usize = 8;
     pub const W_STATE: usize = 9;
@@ -33,11 +49,33 @@ pub mod shared {
     pub const W_ERROR: usize = 16;
     pub const W_SENSOR: usize = 17;
     pub const W_LEVEL: usize = 18;
+    // Words 20-37 are the board backend's.
+    /// The preview's shutter in microseconds and its gain x 256, where the board knows them.
+    pub const W_EXPOSURE: usize = 38;
+    pub const W_GAIN: usize = 39;
+    /// The answer to still `W_STILL_SEQ`, written last: its error (0: it is there),
+    /// offset from the window, width, height, stride, format, sensor, shutter,
+    /// gain x 256 and lens position.
+    pub const W_STILL_SEQ: usize = 40;
+    pub const W_STILL_ANSWER: usize = 41;
+    pub const STILL_WORDS: usize = 10;
+    /// What became of the place touched: its number << 2, and 0 looking, 1 sharp and light as
+    /// wanted, 2 given up, for the picture is another one now (the middle counts again).
+    pub const W_POINT_STATE: usize = 52;
+    /// The host tests' page.
+    #[cfg(test)]
+    pub static HOST: [core::sync::atomic::AtomicU32; 64] = [const { core::sync::atomic::AtomicU32::new(0) }; 64];
+    fn page() -> *mut u32 {
+        #[cfg(test)]
+        return HOST.as_ptr() as *mut u32;
+        #[cfg(not(test))]
+        PAGE
+    }
     pub fn get(i: usize) -> u32 {
-        unsafe { PAGE.add(i).read_volatile() }
+        unsafe { page().add(i).read_volatile() }
     }
     pub fn set(i: usize, v: u32) {
-        unsafe { PAGE.add(i).write_volatile(v) }
+        unsafe { page().add(i).write_volatile(v) }
     }
 }
 pub const STATE_OFF: u32 = 0;
@@ -56,6 +94,19 @@ pub const BAYER_BGGR: u32 = 3 << 8;
 pub const WINDOW: usize = 0x0b00_0000;
 pub const WINDOW_BYTES: usize = 0x40_0000;
 pub const SLOTS: usize = 3;
+
+/// `W_STILL_ANSWER`'s error: the camera is off, busy, or the board has no stills.
+pub const STILL_REFUSED: u32 = 1;
+/// A full frame the board holds until `still_release`.
+#[derive(Clone, Copy)]
+pub struct Still {
+    /// From `WINDOW`; the board maps it there for the Open Runtime too.
+    pub offset: usize,
+    pub format: Format,
+    pub exposure_us: u32,
+    pub gain: u32,
+    pub lens: u32,
+}
 
 /// What a started sensor delivers.
 #[derive(Clone, Copy)]
@@ -127,7 +178,7 @@ fn mean(f: &Format, offset: usize) -> u32 {
     if n == 0 { 0 } else { sum / n }
 }
 
-struct Camera {
+pub struct Camera {
     state: u32,
     format: Option<Format>,
     next: usize,
@@ -135,6 +186,10 @@ struct Camera {
     exposure: Exposure,
     /// Streaming because of a developer request rather than an app.
     bench: bool,
+    /// The last still asked for, and whether it is still to come or in use.
+    still: u32,
+    still_comes: bool,
+    still_held: bool,
 }
 impl Camera {
     fn publish(&self) {
@@ -173,6 +228,10 @@ impl Camera {
         if self.format.take().is_some() {
             board::stop();
         }
+        if self.still_comes {
+            self.answer(None);
+            board::still_release();
+        }
         self.bench = false;
         self.state = STATE_OFF;
         self.publish();
@@ -192,10 +251,48 @@ impl Camera {
         core::sync::atomic::fence(core::sync::atomic::Ordering::Release);
         self.frames = self.frames.wrapping_add(1);
         shared::set(shared::W_FRAMES, self.frames);
-        if let Some(level) = self.exposure.update(mean(&f, done)) {
-            board::set_exposure(level);
+        if !board::OWN_EXPOSURE {
+            if let Some(level) = self.exposure.update(mean(&f, done)) {
+                board::set_exposure(level);
+            }
         }
         board::preview(&f, done);
+    }
+    fn answer(&mut self, still: Option<Still>) {
+        let words = match still {
+            Some(s) => {
+                let f = s.format;
+                [0, s.offset as u32, f.width, f.height, f.stride, f.format, f.sensor, s.exposure_us, s.gain, s.lens]
+            }
+            None => [STILL_REFUSED, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        };
+        for (i, w) in words.into_iter().enumerate() {
+            shared::set(shared::W_STILL_ANSWER + i, w);
+        }
+        core::sync::atomic::fence(core::sync::atomic::Ordering::Release);
+        shared::set(shared::W_STILL_SEQ, self.still);
+        (self.still_comes, self.still_held) = (false, still.is_some());
+    }
+    /// The Open Runtime's stills: free the last one, begin the next, hand over a whole one.
+    fn stills(&mut self) {
+        let asked = shared::get(shared::W_STILL);
+        let done = asked != self.still || shared::get(shared::W_STILL_DONE) == self.still;
+        if (self.still_held || self.still_comes) && done {
+            (self.still_comes, self.still_held) = (false, false);
+            board::still_release();
+        }
+        if asked != self.still {
+            self.still = asked;
+            self.still_comes = asked != 0 && self.format.is_some() && board::still_request();
+            if asked != 0 && !self.still_comes {
+                self.answer(None);
+            }
+        }
+        if self.still_comes {
+            if let Some(still) = board::still_take() {
+                self.answer(Some(still));
+            }
+        }
     }
     fn developer(&mut self, request: u32) {
         match request >> 24 {
@@ -213,39 +310,56 @@ impl Camera {
     }
 }
 
+impl Camera {
+    pub const fn new() -> Camera {
+        Camera {
+            state: STATE_OFF,
+            format: None,
+            next: 0,
+            frames: 0,
+            exposure: Exposure { level: 96, every: 0 },
+            bench: false,
+            still: 0,
+            still_comes: false,
+            still_held: false,
+        }
+    }
+    /// One pass: requests, the sensor on or off or changed, a frame, a still.
+    /// `facing` is the sensor that was last started.
+    pub fn pass(&mut self, facing: &mut u32) {
+        if let Some(request) = board::request() {
+            self.developer(request);
+        }
+        let want = shared::get(shared::W_WANT) != 0;
+        let want_facing = shared::get(shared::W_FACING);
+        if want && self.state != STATE_OFF && want_facing != *facing {
+            self.stop();
+            *facing = want_facing;
+        }
+        if want && self.state == STATE_OFF {
+            *facing = want_facing;
+            self.start();
+        } else if !want && !self.bench && self.state != STATE_OFF {
+            self.stop();
+        }
+        self.poll();
+        self.stills();
+        self.publish();
+    }
+}
+
 pub fn run() -> ! {
     board::init();
     shared::set(shared::W_FRAMES, 0);
     shared::set(shared::W_STATE, STATE_OFF);
+    let mut camera = Camera::new();
+    // A still asked of a Camera that ended is not this one's.
+    camera.still = shared::get(shared::W_STILL);
     shared::set(shared::W_MAGIC, shared::MAGIC);
-    let mut camera = Camera {
-        state: STATE_OFF,
-        format: None,
-        next: 0,
-        frames: 0,
-        exposure: Exposure { level: 96, every: 0 },
-        bench: false,
-    };
-    let mut active_facing = shared::get(shared::W_FACING);
+    let mut facing = shared::get(shared::W_FACING);
     camera.publish();
     loop {
-        if let Some(request) = board::request() {
-            camera.developer(request);
-        }
-        let want = shared::get(shared::W_WANT) != 0;
-        let want_facing = shared::get(shared::W_FACING);
-        if want && camera.state != STATE_OFF && want_facing != active_facing {
-            camera.stop();
-            active_facing = want_facing;
-        }
-        if want && camera.state == STATE_OFF {
-            active_facing = want_facing;
-            camera.start();
-        } else if !want && !camera.bench && camera.state != STATE_OFF {
-            camera.stop();
-        }
-        camera.poll();
-        camera.publish();
+        camera.pass(&mut facing);
         // Polling is cheap while streaming (one register read); idle, look rarely.
         unsafe { delay_ms(if camera.format.is_some() { 1 } else { 20 }) };
     }

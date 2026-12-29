@@ -68,7 +68,7 @@ pub enum Cap {
     /// /dev/violet/bluetooth: the system's Bluetooth host (scan, connect,
     /// GATT; services/bluetooth).
     Bluetooth = 3,
-    /// /dev/violet/camera.
+    /// /dev/violet/camera and /dev/violet/camera-still.
     Camera = 4,
     /// /dev/violet/hci: raw HCI, the controller itself (bitchat's own BLE
     /// host). Privileged: the boot image's apps only.

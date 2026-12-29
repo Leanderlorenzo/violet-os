@@ -63,7 +63,7 @@ fn it_is_told_from_every_page() {
             let mut cv = Canvas::new(crate::W, crate::H);
             cv.in_the_dark(night);
             cv.px.iter_mut().for_each(|p| *p = 0xFF00_0000 | grey * 0x01_0101);
-            before(edges::Page::new(), TOP, 800.0, 0.0).over(&mut cv);
+            before(edges::Page::new(), TOP - BESIDE_IT, 800.0, 0.0).over(&mut cv);
             Bar { dress, ..of(&w) }.draw(&mut cv, &f, None);
             let (top, mid) = (fp::px(TOP), fp::px(TOP + HIGH / 2.0));
             let own = |x: i32, y: i32| if dress == Dress::Bare { tones.light } else { cv.get(x, y) };
@@ -88,7 +88,7 @@ fn a_finger_finds_what_stands_there() {
     assert_eq!([behind(20.0), behind(70.0), behind(202.0), behind(204.0)], [Some(Part::Glass), Some(Part::Side(0)), Some(Part::Side(0)), Some(Part::Side(1))]);
 }
 
-/// Under a finger the white shape has another shade and nothing else is another: neither it nor the bar nor a word gets larger, dot for dot.
+/// Under a finger the white shape has another tone, and a little shade lies round it on the bar; nothing else is another: neither it nor the bar nor a word gets larger, dot for dot.
 #[test]
 fn under_a_finger_nothing_gets_larger() {
     let w = two();
@@ -98,8 +98,8 @@ fn under_a_finger_nothing_gets_larger() {
     for y in 0..crate::H as i32 {
         for x in 0..crate::W as i32 {
             let (a, b) = (rest.get(x, y) & 255, held.get(x, y) & 255);
-            assert!(a.abs_diff(b) <= 20, "{x} {y}: {a:x} {b:x}");
-            assert!(a == b || (fp::px(from)..fp::px(to) + 1).contains(&x) && (1456..1568).contains(&y), "{x} {y}: only the white shape");
+            assert!(a.abs_diff(b) <= 24, "{x} {y}: {a:x} {b:x}");
+            assert!(a == b || (fp::px(from)..fp::px(to) + 1).contains(&x) && (1456..1568).contains(&y) || b < a && (fp::px(from) - 9..fp::px(to) + 9).contains(&x) && (1448..1577).contains(&y), "{x} {y}: only the white shape and its shade");
         }
     }
     assert_ne!(rest.get(fp::px(from) + 40, 1470), held.get(fp::px(from) + 40, 1470));

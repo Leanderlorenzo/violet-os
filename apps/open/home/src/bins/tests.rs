@@ -68,7 +68,7 @@ fn it_comes_up_and_carries_what_stands_in_it() {
         carrysim::shot(&c, "HOLD_SHOTS", &format!("bins-{}", with.len()));
         for h in &b.heads {
             for (x, y) in [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0)] {
-                let word = f.width(black::T14, h.says.looks().1).max(22.0) / 2.0;
+                let word = f.width(black::T13, h.says.looks().1).max(22.0) / 2.0;
                 assert!(l.at(h.x + x * (word + 8.0), Y + y * (15.0 + 12.0)) < 0.0, "{:?} {x} {y}", h.says);
             }
         }
@@ -77,6 +77,48 @@ fn it_comes_up_and_carries_what_stands_in_it() {
         let mut c = page();
         b.lay(&mut c);
         assert!(!b.shown() && c.px[..] == page().px[..]);
+    }
+}
+
+/// What one sees of a sign ends ten points over its word, whichever sign it is, all of them stand about one line, and the black is as deep over the highest sign as it is beside the longest word. (BINS_SAY=1 prints it.)
+#[test]
+fn a_sign_and_its_word_have_room() {
+    let _held = fp::look::hold_worn();
+    let f = Typography::load();
+    const MOD: (Which, Says) = (Which::Mod, Says::Mod);
+    const DONE: (Which, Says) = (Which::Done, Says::Done);
+    for with in [&[(Which::Trash, Says::Undo)][..], &BOTH[..], &[BOTH[0], MOD], &[BOTH[0], DONE, BOTH[1]], &[BOTH[0], DONE, MOD]] {
+        let b = stands(&f, with, Instant::now());
+        b.lay(&mut page());
+        let l = b.liquid().unwrap();
+        let inside = b.inside.borrow();
+        let inside = inside.as_ref().unwrap();
+        for h in &b.heads {
+            let lit = |y0: f32, y1: f32| -> [f32; 4] {
+                let on = black::room(h.x, Y, (46.0, 30.0)).offset(0, -TOP);
+                let mut e = [f32::MAX, f32::MAX, 0.0, 0.0];
+                for y in ((y0 * SCALE) as i32 - TOP)..((y1 * SCALE) as i32 - TOP) {
+                    for x in on.x0..on.x1 {
+                        if inside.get(x, y) & 255 > 96 {
+                            let (x, y) = (x as f32 / SCALE, (y + TOP) as f32 / SCALE);
+                            e = [e[0].min(x), e[1].min(y), e[2].max(x + 0.5), e[3].max(y + 0.5)];
+                        }
+                    }
+                }
+                e
+            };
+            let (sign, word) = (lit(Y - 25.0, Y + 1.0), lit(Y + 1.0, Y + 18.0));
+            // (how deep the black is from a point on: straight up, and straight to the side)
+            let up = (0..80).map(|k| k as f32 / 2.0).find(|k| l.at(h.x, sign[1] - k) >= 0.0).unwrap();
+            let side = (0..120).map(|k| k as f32 / 2.0).find(|k| l.at(if h.x < 180.0 { word[0] - k } else { word[2] + k }, word[1]) >= 0.0);
+            if std::env::var_os("BINS_SAY").is_some() {
+                println!("{} {:?}: sign {sign:?} word {word:?}; between {} over {up} beside {side:?} middle {}", with.len(), h.says, word[1] - sign[3], (sign[1] + sign[3]) / 2.0);
+            }
+            let (between, middle) = (word[1] - sign[3], (sign[1] + sign[3]) / 2.0);
+            assert!((9.0..=12.0).contains(&between), "{:?}: {between} between them", h.says);
+            assert!((middle - 756.5).abs() <= 0.5 && (word[1] - 773.5).abs() < 0.1, "{:?} stands about the line of the others: {middle}", h.says);
+            assert!((13.5..=18.0).contains(&up) && side.is_none_or(|s| s >= 18.0), "{:?}: {up} of black over it, {side:?} beside its word", h.says);
+        }
     }
 }
 
@@ -148,7 +190,7 @@ fn what_it_says_changes_in_its_place() {
     let f = Typography::load();
     let t0 = Instant::now();
     let mut b = stands(&f, &BOTH, t0);
-    let r = black::room(121.0, Y, (43.0, 24.0));
+    let r = black::room(PAIR[0], Y, (43.0, 24.0));
     let shows = |b: &Bins| {
         // (what stands in it, as it is before the liquid's edge cuts it)
         b.lay(&mut page());
@@ -168,7 +210,7 @@ fn what_it_says_changes_in_its_place() {
     (100..130).for_each(|k| b.step(at(t0, k)));
     let source = |b: &Bins| {
         b.lay(&mut page());
-        light(b.inside.borrow().as_ref().unwrap(), black::room(239.0, Y, (43.0, 24.0)).offset(0, -TOP))[2]
+        light(b.inside.borrow().as_ref().unwrap(), black::room(PAIR[1], Y, (43.0, 24.0)).offset(0, -TOP))[2]
     };
     assert!((source(&b) / source(&stands(&f, &BOTH, t0)) - f64::from(DIM)).abs() < 0.05);
 }

@@ -717,6 +717,11 @@ pub struct Taken {
     thrown: usize,
 }
 
+/// The can that is drawn over into the arrow back, for a key that keeps what was thrown away (the Camera's, under a picture): its middle, how
+/// large, how far its lid is up, how far it is the arrow, how much of it is there.
+pub fn can(cv: &mut Canvas, at: (f32, f32), side: f32, lid: f32, back: f32, there: f32, ink: Color) {
+    sign::draw(cv, at, side, lid, back, there, ink);
+}
 impl Taken {
     /// Under an edge that is not the glass's: `at` points from the left of the glass, and what is thrown away goes to that side.
     pub fn at(side: Side, at: f32) -> Taken {

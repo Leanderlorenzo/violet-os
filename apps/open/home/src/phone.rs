@@ -287,6 +287,8 @@ fn other(a: &[u32], b: &[u32], r: Rect) -> usize {
 const WHOLE: Rect = Rect { x0: 0, y0: 0, x1: W as i32, y1: H as i32 };
 const FOOT: Rect = Rect { x0: 0, y0: 1420, x1: W as i32, y1: H as i32 };
 /// Black, as the liquid at the foot is on a light page.
+/// In the black over the sign of the trash, when that stands there alone (the sign begins at 749, the black at 735).
+const OVER_IT: (f32, f32) = (180.0, 742.0);
 fn black(px: &[u32], at: (f32, f32)) -> bool {
     px[(at.1 * 2.0) as usize * W + (at.0 * 2.0) as usize] & 0xFF < 0x30
 }
@@ -312,7 +314,7 @@ fn a_tile_that_is_held_lifts_and_let_go_lies_down_again() {
     let held = p.picture();
     let corner = Rect::new((at.0 * 2.0) as i32 - 172, (at.1 * 2.0) as i32 - 40, (at.0 * 2.0) as i32 - 167, (at.1 * 2.0) as i32 + 40);
     assert!(other(&held, &home, corner) > 100, "the tile is larger than its place");
-    assert!(black(&held, (180.0, 790.0)) && black(&held, (239.0, 790.0)) && !black(&held, (340.0, 790.0)), "Remove and Mod stand at the foot, and no more: it is a part of the phone, and nobody's to give away");
+    assert!(black(&held, (180.0, 790.0)) && black(&held, (crate::bins::PAIR[1], 790.0)) && !black(&held, (340.0, 790.0)), "Remove and Mod stand at the foot, and no more: it is a part of the phone, and nobody's to give away");
     p.up();
     p.waits(700);
     let (a, n) = (p.picture(), p.shown());
@@ -487,13 +489,13 @@ fn an_app_let_go_over_mod_goes_to_violet() {
         p.until("it lifts", |p| !p.asked("top say edit").is_empty());
         p.waits(700);
         if carried {
-            p.goes((239.0, 752.0), 260);
+            p.goes((crate::bins::PAIR[1], 752.0), 260);
             p.shot("loop-mod-over");
             p.up();
         } else {
             p.up();
             p.waits(400);
-            p.tap((239.0, 752.0));
+            p.tap((crate::bins::PAIR[1], 752.0));
         }
         p.until("Violet is asked for", |p| !p.asked("open /apps/agent").is_empty());
         p.until("Done is gone", |p| p.asked("top say edit").last().is_some_and(|a| a == "top say edit"));
@@ -592,7 +594,7 @@ fn from_the_hold_to_the_trash_and_back() {
     p.rests();
     p.shot("loop-4-undo-alone");
     let alone = p.picture();
-    assert!(black(&alone, (180.0, 749.0)) && !black(&alone, (60.0, 780.0)), "the trash alone, in the middle");
+    assert!(black(&alone, OVER_IT) && !black(&alone, (60.0, 780.0)), "the trash alone, in the middle");
     p.tap((180.0, 760.0));
     p.waits(200);
     p.rests();
@@ -617,7 +619,7 @@ fn what_nobody_wants_back_goes_from_the_trash() {
     throws(&mut p, "vane", true);
     p.tap((180.0, 300.0));
     p.rests();
-    assert!(black(&p.picture(), (180.0, 749.0)) && p.asked("uninstall").is_empty());
+    assert!(black(&p.picture(), OVER_IT) && p.asked("uninstall").is_empty());
     p.until("it is deleted", |p| p.asked("uninstall") == ["uninstall vane"]);
     p.waits(300);
     p.rests();

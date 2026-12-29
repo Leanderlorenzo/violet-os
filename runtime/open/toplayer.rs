@@ -6,6 +6,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use super::fog::Fog;
+use super::pane::Pane;
 
 /// Lay a row of the edge over the frame's (its pixels are multiplied by their opacity); the rest of the screen steps back.
 pub use super::motion_draw::pixels::{lay_over, step_back};
@@ -50,24 +51,26 @@ pub struct Place {
     pub hold: [i32; 4],
     /// How much lighter the page behind is, of 256: something black came out of the glass's edge over it (`lighten`).
     pub lighter: u32,
+    /// Violet's button is of glass: where it stands, and how the page is seen through it (pane.rs).
+    pub pane: Option<Pane>,
 }
 impl Default for Place {
     fn default() -> Self {
-        Place { rows: 0, keep: 256, band: BAND_PLAIN, grip: [0; 4], all: false, fog: None, foot: HEIGHT, hold: [0; 4], lighter: 0 }
+        Place { rows: 0, keep: 256, band: BAND_PLAIN, grip: [0; 4], all: false, fog: None, foot: HEIGHT, hold: [0; 4], lighter: 0, pane: None }
     }
 }
 
 impl Place {
-    /// The words after a frame's own six (`PresentRect`): ROWS KEEP BAND X0 Y0 X1 Y1 ALL AT DEEP MILK FOOT X0 Y0 X1 Y1 LIGHTER, little endian. KEEP: how much of its
+    /// The words after a frame's own six (`PresentRect`): ROWS KEEP BAND X0 Y0 X1 Y1 ALL AT DEEP MILK FOOT X0 Y0 X1 Y1 LIGHTER and those of a `Pane`, little endian. KEEP: how much of its
     /// light the rest of the screen keeps, of 256. AT DEEP MILK: `Fog`. FOOT: the first row of what stands at the foot (0 or 1600: nothing), and where a finger is that's. LIGHTER: of 256.
     pub fn read(bytes: &[u8]) -> Option<Place> {
         let bytes = bytes.get(..4 * Self::WORDS)?;
         let n = |k: usize| i32::from_le_bytes([bytes[4 * k], bytes[4 * k + 1], bytes[4 * k + 2], bytes[4 * k + 3]]);
         let grip = [n(3), n(4), n(5), n(6)];
         let foot = if (1..HEIGHT as i32).contains(&n(11)) { n(11) as u32 } else { HEIGHT };
-        Some(Place { rows: n(0).clamp(0, HEIGHT as i32) as u32, keep: n(1).clamp(0, 256) as u32, band: Self::band(n(2)), grip, all: n(7) != 0, fog: Fog::read(n(8), n(9), n(10)), foot, hold: [n(12), n(13), n(14), n(15)], lighter: n(16).clamp(0, 255) as u32 })
+        Some(Place { rows: n(0).clamp(0, HEIGHT as i32) as u32, keep: n(1).clamp(0, 256) as u32, band: Self::band(n(2)), grip, all: n(7) != 0, fog: Fog::read(n(8), n(9), n(10)), foot, hold: [n(12), n(13), n(14), n(15)], lighter: n(16).clamp(0, 255) as u32, pane: Pane::read(|k| n(17 + k)) })
     }
-    pub const WORDS: usize = 17;
+    pub const WORDS: usize = 17 + Pane::WORDS;
     /// Nothing of it is at the head of the glass: Display draws the black round the camera then, whatever stands at the foot.
     pub fn rests(&self) -> bool {
         self.rows == 0 && self.band == BAND_PLAIN
@@ -84,6 +87,8 @@ impl Place {
     /// whose own change is `r`.
     pub fn touched(&self, was: &Place, r: [u32; 4]) -> [u32; 4] {
         let r = self.changed(was, r);
+        // (a pane that is another now looks at the page anew, a little beside itself too)
+        let r = self.pane.filter(|p| was.pane != Some(*p)).map_or(r, |p| p.with(r));
         if self.fog == was.fog {
             return r;
         }
@@ -312,6 +317,13 @@ impl Volume {
             None if was.presses != presses || was.key != 0 => Some(say + " key"),
             None => Some(say),
         }
+    }
+    /// An application looks through the camera, and a key of the volume is its shutter: whether one was pressed since,
+    /// and how loud it was before, if the key has changed that. (Nothing of it is told afterwards.)
+    pub fn shutter(&mut self, level: u32, presses: u8) -> (bool, Option<u32>) {
+        let was = self.0.unwrap_or(Loud { level, presses, key: 0, old: true });
+        self.0 = Some(Loud { presses, key: 0, old: true, ..was });
+        (was.presses != presses, (was.level != level).then_some(was.level))
     }
     /// The glass is out of sight.
     pub fn unseen(&mut self) {

@@ -20,13 +20,14 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))  # run as a file: the imports below start at the repository
 
 from tools.cap_verify.capdl import export_capdl
-from tools.cap_verify.extract import ExprError, FogonaConfig, eval_c_expr, extract_fogona_graph, preprocess_c
+from tools.cap_verify.extract import ExprError, FogonaConfig, FogonaExtractor, eval_c_expr, extract_fogona_graph, preprocess_c
 from tools.cap_verify.model import ObjectKind, Rights
 from tools.cap_verify.verify import AUTH_CONTROL, AUTH_READ, AUTH_WRITE, main as cli_main, verify_fogona
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SUPERVISOR_C = REPO_ROOT / "system/supervisor/supervisor.c"
 FOGONA_H = REPO_ROOT / "targets/moto-g-play-2024/fogona_supervisor.h"
+BOARD_DTS = REPO_ROOT / "targets/moto-g-play-2024/board.dts"
 COMMITTED_CDL = Path(__file__).resolve().parent / "fogona.cdl"
 
 
@@ -430,6 +431,60 @@ class TestLiveSourceMutationDetection(unittest.TestCase):
         self.assertTrue(
             any(v.subject == "OPEN_RT" and "0x5c600000" in v.summary for v in report.theorem("B").violations)
         )
+
+
+class TestDeviceMemoryIsTakenInOrder(unittest.TestCase):
+    """An untyped only goes up: the supervisor stops, before the cable is there to say so, at the
+    first window behind one it took already (platform/sel4/board/memory.h `device_index`).
+    The windows are the extractor's, in the order it met them; what it does not model (slots,
+    page tables) is not looked at here."""
+
+    @staticmethod
+    def untypeds() -> list[tuple[int, int]]:
+        """(address, size) of the device untypeds the kernel makes of everything that board.dts gives to nobody."""
+        dts = BOARD_DTS.read_text(encoding="utf-8")
+        taken = []
+        for node in (r"memory@c0000000", r"gic: interrupt-controller@f200000"):
+            reg = re.search(node + r" \{.*?\breg = ([^;]*);", dts, re.S)
+            assert reg, node
+            cells = [int(c, 16) for c in re.findall(r"0x[0-9a-fA-F]+", reg[1])]
+            taken += [(a << 32 | b, c << 32 | d) for a, b, c, d in zip(*[iter(cells)] * 4)]
+        found, at = [], 0
+        for start, size in sorted(taken) + [(1 << 40, 0)]:
+            while at < start:  # the largest piece that its place and what is left allow
+                bits = min((start - at).bit_length() - 1, (at & -at).bit_length() - 1 if at else 47)
+                found.append((at, 1 << bits))
+                at += 1 << bits
+            at = start + size
+        return found
+
+    def behind(self, header: Path = FOGONA_H) -> list[str]:
+        extractor = FogonaExtractor(REPO_ROOT, FogonaConfig.full(), fogona_header_path=header)
+        extractor.extract()
+        untypeds, cursor, wrong, device = self.untypeds(), {}, [], 0
+        for pa, size in extractor.pa_objects:
+            home = next((u for u in untypeds if u[0] <= pa and pa + size <= u[0] + u[1]), None)
+            if home is None:
+                wrong.append(f"{pa:#x}+{size:#x}: in no device untyped")
+                continue
+            device += 1
+            if pa < cursor.get(home, home[0]):
+                wrong.append(f"{pa:#x}+{size:#x}: behind {cursor[home]:#x}")
+            cursor[home] = max(cursor.get(home, 0), pa + size)
+        self.assertGreater(device, 200)
+        return wrong
+
+    def test_every_window_is_ahead_of_the_last_one(self) -> None:
+        self.assertIn((0x80000000, 0x40000000), self.untypeds())
+        self.assertEqual(self.behind(), [])
+
+    def test_a_window_below_the_log_is_caught(self) -> None:
+        text = FOGONA_H.read_text(encoding="utf-8")
+        moved = text.replace("FG_PA_CAMERA_RAW  = 0xb0000000u", "FG_PA_CAMERA_RAW  = 0xa8000000u")
+        self.assertNotEqual(moved, text)
+        with tempfile.TemporaryDirectory() as tmp:
+            wrong = self.behind(_write_temp(tmp, "fogona_supervisor.h", moved))
+        self.assertTrue(any(w.startswith("0xa8000000+") for w in wrong), wrong)
 
 
 class TestCapDLExportAndCLI(unittest.TestCase):

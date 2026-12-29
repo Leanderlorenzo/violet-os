@@ -4,6 +4,7 @@
 use crate::open::sysui::{may, Caller};
 use crate::open::fog::{Fog, Haze};
 use crate::open::motion_draw::{Flat, H, W};
+use crate::open::pane::{Page, Pane};
 use crate::open::toplayer::*;
 use crate::world::*;
 
@@ -16,6 +17,10 @@ fn place(text: &str) -> Option<Place> {
     // (sixteen of them: the page is no lighter)
     if words.len() == 16 {
         words.push(0);
+    }
+    // (and seventeen: no glass over it)
+    if words.len() == 17 {
+        words.extend([0; Pane::WORDS]);
     }
     let bytes: Vec<u8> = words.into_iter().flat_map(i32::to_le_bytes).collect();
     Place::read(&bytes)
@@ -87,8 +92,71 @@ fn whoever_is_in_front_says_that_something_was_copied_and_nothing_else() {
     assert!(w.app(rounds).sys("top copied").starts_with("error"));
 }
 
-/// The OS Store puts on what Violet's button is, and that alone is what the edge reads to have it stand on Home (apps/lib/violet/src/faceplate/look.rs `violet_stands`), after a restart too. How she comes when the side key is held is another word
-/// (`fp.violet`, power.rs), and nobody has said that: she comes out of the side as before. Taken off, there is nothing of it left to stand there.
+/// A drop of glass on the glass's lower edge (pane.rs), in the sixteenths of a pixel the edge says it in: as large as Violet's button is, clear or with the page out of focus behind it.
+fn drop_of_glass(soft: bool) -> Pane {
+    let words = [775 * 32, 26 * 32, 26 * 32, 800 * 32, 58 * 32, 8 * 32, 12 * 32, i32::from(soft)];
+    Pane::read(|k| words[k]).unwrap()
+}
+fn a_page(seed: u32) -> Vec<u32> {
+    (0..(W * H) as u32).map(|i| { let (x, y) = (i % W as u32, i / W as u32); 0xff00_0000 | (x / 3 & 255) << 16 | (y / 7 + seed & 255) << 8 | (x / 40 + y / 40 & 1) * 255 }).collect()
+}
+
+/// Whatever an application of the phone may say, glass is never looked for, nor looked through, beyond the picture: the words are held within what a pane can be. And where there is none nothing is done.
+#[test]
+fn no_word_of_the_edge_leads_glass_out_of_the_picture() {
+    let far = [i32::MIN, -1, 0, 1, 40, 900, 12_345, i32::MAX];
+    let mut screen = a_page(0);
+    let mut page = Page::default();
+    let mut n = 0;
+    for i in 0..4096usize {
+        let words: [i32; Pane::WORDS] = core::array::from_fn(|k| far[(i * (2 * k + 3) + i / 8 * k + i / 64) % 8]);
+        let Some(pane) = Pane::read(|k| words[k]) else { continue };
+        for r in [pane.bounds(), pane.looks(), pane.with([0, 0, 1, 1]), pane.with([300, 1500, 400, 1600])] {
+            assert!(r[2] <= W as u32 && r[3] <= H as u32 && r[0] <= r[2], "{words:?}: {r:?}");
+        }
+        page.lay(&pane, &mut screen, [0, 0, W as u32, H as u32]);
+        page.lay(&pane, &mut screen, [350, 1400, 9999, 9999]);
+        n += 1;
+    }
+    assert!(n > 200 && screen.iter().all(|p| p >> 24 == 255), "{n}");
+    assert_eq!((Pane::read(|_| 0), place("0 256 0 0 0 0 0 0 0 0 0").unwrap().pane), (None, None));
+}
+
+/// It is the page as it is now, in every picture of that: laid with all of the page, with a part of it, or with the edge's own small one, there is never anything else on the glass than when all of it is laid anew. Beside it nothing is touched; and a part that is beside it makes no work.
+#[test]
+fn glass_shows_the_page_as_it_is_in_every_picture_of_it() {
+    for soft in [false, true] {
+        let pane = drop_of_glass(soft);
+        let all = [0, 0, W as u32, H as u32];
+        let anew = |page: &[u32]| { let mut px = page.to_vec(); Page::default().lay(&pane, &mut px, all); px };
+        let (mut under, mut behind) = (a_page(0), Page::default());
+        let mut glass = under.clone();
+        behind.lay(&pane, &mut glass, all);
+        assert!(glass == anew(&under) && glass != under);
+        let [l, t, r, _] = pane.bounds();
+        assert!((0..W * H).filter(|i| glass[*i] != under[*i]).all(|i| (l as usize..r as usize).contains(&(i % W)) && i / W >= t as usize), "nothing beside it");
+        for (n, r) in [[24, 1456, 356, 1600], [340, 1520, 380, 1560], [0, 1400, 720, 1500], [0, 0, 720, 1600], [200, 1590, 220, 1600]].into_iter().enumerate() {
+            // (the page draws that of itself; the edge's ring has it laid again over less)
+            for (y, x) in (r[1]..r[3]).flat_map(|y| (r[0]..r[2]).map(move |x| (y, x))) { under[(y * W as u32 + x) as usize] ^= 0x0040_2010 * (n as u32 + 1) & 0x00ff_ffff }
+            for with in [pane.with(r), [330, 1476, 390, 1600]] {
+                for y in with[1] as usize..with[3] as usize { glass[y * W + with[0] as usize..y * W + with[2] as usize].copy_from_slice(&under[y * W + with[0] as usize..y * W + with[2] as usize]) }
+                behind.lay(&pane, &mut glass, with);
+                assert!(glass == anew(&under), "soft {soft}, {r:?}, laid with {with:?}");
+            }
+        }
+        assert_eq!(pane.with([0, 0, 720, 1200]), [0, 0, 720, 1200]);
+        // (it moves: what the edge has laid again is all it looks at)
+        let words = "0 256 0 0 0 0 0 0 0 0 0 1448 0 0 0 0 0";
+        let (was, is) = (place(words).unwrap(), Place { pane: Some(pane), ..place(words).unwrap() });
+        let looks = pane.looks();
+        let laid = is.touched(&was, [340, 1500, 380, 1560]);
+        assert!(laid[0] <= looks[0] && laid[1] <= looks[1] && laid[2] >= looks[2] && laid[3] >= looks[3]);
+        assert_eq!(is.touched(&is, [340, 1500, 380, 1560]), [340, 1500, 380, 1560], "and while it stands no more than what changed");
+    }
+}
+
+/// Nothing is stored of Violet's button on a phone as it comes: it is a drop then (apps/lib/violet/src/faceplate/look.rs `violet_stands`), and no word of the runtime's own is needed for that. The OS Store puts another one on, and that alone is what the edge
+/// reads, after a restart too. How she comes when the side key is held is another word (`fp.violet`, power.rs), and nobody has said that: she comes out of the side as before.
 #[test]
 fn a_button_from_the_store_is_there_for_the_edge_and_says_nothing_of_the_side_key() {
     let edge = include_str!("../../../apps/open/topedge/manifest.txt");
@@ -96,20 +164,20 @@ fn a_button_from_the_store_is_there_for_the_edge_and_says_nothing_of_the_side_ke
     let mut w = World::boot(Image::new().app("topedge", edge).app("osstore", store));
     let of = w.open_app("osstore");
     w.front(Some(of));
-    for line in ["set fp.button drop", "set fp.rev 7"] {
+    for line in ["set fp.button bare", "set fp.rev 7"] {
         assert!(w.app(of).sys(line).starts_with("ok"), "{line}");
     }
     let reads = |w: &mut World| {
         let i = w.start("/apps/topedge", None).unwrap();
         ["get fp.button", "get fp.violet"].map(|l| w.app(i).sys(l).trim().to_string())
     };
-    assert_eq!(reads(&mut w), ["drop", ""]);
+    assert_eq!(reads(&mut w), ["bare", ""]);
     let mut w = w.reboot();
-    assert_eq!(reads(&mut w), ["drop", ""], "and after a restart");
+    assert_eq!(reads(&mut w), ["bare", ""], "and after a restart");
     let of = w.open_app("osstore");
     w.front(Some(of));
-    assert!(w.app(of).sys("set fp.button plain").starts_with("ok"));
-    assert_eq!(reads(&mut w), ["plain", ""]);
+    assert!(w.app(of).sys("set fp.button drop").starts_with("ok"));
+    assert_eq!(reads(&mut w), ["drop", ""]);
 }
 
 /// The agent says it with `top say`, as before; what copies for it says it, too, and that is one word on the glass.
@@ -330,6 +398,21 @@ fn news_of_the_same_thing_is_the_newest_and_notes_all_stay() {
     (0..100).for_each(|k| n.add(format!("note a behind A\t{k}")));
     let left = n.take();
     assert!(left.lines().count() == 48 && left.ends_with("\t99\n"));
+}
+
+/// While an application looks through the camera a key of the volume is its shutter: each press is heard once, how loud it was is
+/// given back whatever the key made of it, and the edge says nothing of it afterwards.
+#[test]
+fn a_key_of_the_volume_is_the_cameras_shutter() {
+    let mut v = Volume::default();
+    assert_eq!(v.shutter(7, 3), (false, None), "how it stands is no press");
+    assert_eq!((v.shutter(8, 4), v.shutter(7, 4)), ((true, Some(7)), (false, None)), "one press: a picture, and as loud as before");
+    // Held it runs on: one picture, and it is set back each time. At the loudest nothing changes but the press.
+    assert_eq!((v.shutter(8, 5), v.shutter(9, 5), v.shutter(7, 5)), ((true, Some(7)), (false, Some(7)), (false, None)));
+    assert_eq!(v.shutter(7, 6), (true, None));
+    // The camera is off again: the edge hears the next press, and none of these.
+    assert_eq!(v.hears(7, 15, 6, None), None);
+    assert_eq!(v.hears(8, 15, 7, Some((1, 14))).as_deref(), Some("volume 8 15 key up 14"));
 }
 
 /// The volume's keys, as Audio says them (services/audio/keys.rs) and the edge hears them: that one is down as soon as it is, for how long with every step it goes on, and once when it is let go of. A slider somewhere is

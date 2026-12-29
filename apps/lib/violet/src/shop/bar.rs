@@ -2,7 +2,7 @@
 //! larger too and fixed at the bottom"; "I think it can be grey"; and with version 26.5 in the hand: "right now it has too little contrast from the background at the bottom … without just slapping some drop shadow below it"). At its left the
 //! search's sign, beside it the kinds, the chosen one in a white shape.
 //!
-//! **It is told from every page**, by neither a shadow nor a line (1000 of the canvas, v27). It is a deeper grey, and the page fades to its own ground just before it (`before`; faceplate/edges.rs `foot_ends`), so what is beside it is always that
+//! **It is told from every page**, by neither a shadow nor a line (1000 of the canvas, v27). It is a deeper grey, and the page fades to its own ground before it (`before`; faceplate/edges.rs `foot_ends`), so what is beside it is always that
 //! ground, whatever scrolls by: 1.51 : 1 on a white page, 1.55 : 1 on a black one. (It had 1.14. The grey of all that floats, the keyboard's, has 1.28 on white: enough for a card as large as a third of the glass, not for a bar.) It comes in two
 //! other ways, to be had in the OS Store (`Dress`, `fp.storebar`): as black as a key, and without a bar.
 //!
@@ -27,10 +27,14 @@ pub const W: f32 = 360.0 - 2.0 * X;
 pub const HIGH: f32 = 64.0;
 /// Where it stands: its upper edge. (With a keyboard it goes up by `keyboard::FOOT_WAY`.)
 pub const TOP: f32 = 800.0 - st::FOOT_BOTTOM - HIGH;
-/// The last of what scrolls comes to stand so far over what stands at a store's foot; and over this bar, before which it fades (`before`): so long, and from so close to it on it is only ground.
-pub const CLEAR: f32 = 24.0;
-const FADES: f32 = 44.0;
-const BESIDE_IT: f32 = 3.0;
+/// So long is the way in which a page goes into its own ground before what stands at a store's foot (`before`), as long as it is everywhere (faceplate/edges.rs); with a keyboard up it is only so long, for one row of phones stands free between the
+/// time and the field, with its names. (1088 of the canvas, v29. Before the OS Store's two keys a tenth of the page stayed down to the glass: of a white picture on black that is a grey cloud beside and under the keys. The owner, 29 December:
+/// "looks weird and not high quality".)
+const FADES: f32 = 54.0;
+const FADES_KEYS: f32 = 6.0;
+/// It is all gone so far before this bar: that has to be told from every page all along its edge.
+pub const BESIDE_IT: f32 = 3.0;
+/// The last of what scrolls comes to stand clear of that: over this bar, and over keys whose upper edge what fades still reaches by `SINKS` (`foot::SINKS`).
 pub const CLEAR_OF_IT: f32 = FADES + BESIDE_IT + 1.0;
 
 /// Round the white shape, how high that is, and the room beside the word in it.
@@ -94,10 +98,10 @@ impl Dress {
         &both[usize::from(night)]
     }
 }
-/// The page before it: its foot is at `top`, and it ends at `low`. What is beside the bar is the page's own ground, and by that it is told from every page. `keys`: how far a keyboard is up under it (one row of phones stands free over it then, with its
-/// names).
-pub fn before(page: edges::Page, top: f32, low: f32, keys: f32) -> edges::Page {
-    page.foot_ends(top - BESIDE_IT, low, FADES - 38.0 * keys)
+/// The page before what stands at its foot: by `ends` all of it has gone into its own ground, and from there to `low` there is nothing else: so what is beside the bar is always that ground, and by that it is told from every page. `keys`: how far a
+/// keyboard is up under it.
+pub fn before(page: edges::Page, ends: f32, low: f32, keys: f32) -> edges::Page {
+    page.foot_ends(ends, low, FADES + (FADES_KEYS - FADES) * keys)
 }
 
 /// The words in it, and the white shape round each of them.
@@ -198,6 +202,7 @@ impl Bar<'_> {
         let shut = 1.0 - ramp(self.open, 0.0, 0.4);
         let white = self.white();
         let ((left, right), high) = (white.along(), white.across(SHAPE));
+        white.lifted(cv, [left, middle - high / 2.0, right - left, high], IN, tones.dark, shut);
         p::capsule_between(cv, left, right, middle - high / 2.0, high, white.tone(tones.light, tones.on_light), shut);
         words(cv, f, line, self.kinds, &white, tones, shut * (1.0 - ramp(self.behind, 0.02, 0.42)));
         if let Some(sides) = self.sides {

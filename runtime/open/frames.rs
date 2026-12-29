@@ -103,6 +103,8 @@ pub struct Frames {
     /// Of the present time, what Display's composition took (it says, in
     /// each SHOW's answer: system/compositor/server.rs).
     pub compose: Histogram,
+    /// The page laid again through a piece of glass over it (pane.rs), of the present time as well.
+    pub glass: Histogram,
     /// How long presents waited for the panel to scan past their rows.
     pub waited: Histogram,
     /// Focus handed to the app in front until its next present (a full redraw).
@@ -146,11 +148,12 @@ impl Frames {
     pub fn report(&mut self, now_ns: u64) -> String {
         let secs_x10 = now_ns.wrapping_sub(self.since_ns) / 100_000_000;
         let s = alloc::format!(
-            "window_ms={} {} present_mpix={} {} {} {} {} {} {} {}\n",
+            "window_ms={} {} present_mpix={} {} {} {} {} {} {} {} {}\n",
             secs_x10 * 100,
             self.present.report("present"),
             self.present_pixels / 1_000_000,
             self.compose.report("compose"),
+            self.glass.report("glass"),
             self.waited.report("wait"),
             self.input.report("input"),
             self.redraw.report("redraw"),

@@ -249,6 +249,7 @@ fn devices_and_commands() {
     assert_eq!(device_cap("/dev/violet/audio"), Ok(Some(Cap::AudioOut)));
     assert_eq!(device_cap("/dev/violet/mic"), Ok(Some(Cap::Mic)));
     assert_eq!(device_cap("/dev/violet/camera"), Ok(Some(Cap::Camera)));
+    assert_eq!(device_cap("/dev/violet/camera-still"), Ok(Some(Cap::Camera)));
     assert_eq!(device_cap("/dev/violet/hci"), Ok(Some(Cap::Hci)));
     assert_eq!(device_cap("/dev/violet/bluetooth"), Ok(Some(Cap::Bluetooth)));
     assert_eq!(device_cap("/dev/violet/vpn"), Ok(Some(Cap::System)));

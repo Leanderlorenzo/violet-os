@@ -163,11 +163,7 @@ fn away(name: &str, p: P, h: f32, full: f32) -> f32 {
         // a voice: five bars
         "voice" => [(4.4, 1.7), (8.2, 4.6), (12.0, 7.4), (15.8, 4.6), (19.6, 1.7)].map(|(x, k)| seg(p, (x, 12.0 - k), (x, 12.0 + k)) - h).into_iter().fold(f32::MAX, f32::min),
         // two that come out of one: what Mod does (the owner, 28 December: "I don't want the mod icon to be a pencil. I want more like a fork icon")
-        "fork" => {
-            let ends = [(6.8, 6.4), (17.2, 6.4), (12.0, 17.6)].map(|c| disc(p, c, 2.3).abs()).into_iter().fold(f32::MAX, f32::min);
-            let arms = arc(p, (9.7, 9.6), 2.9, 225.0, 45.0).min(arc(p, (14.3, 9.6), 2.9, 135.0, 45.0)).min(seg(p, (6.8, 8.7), (6.8, 9.6))).min(seg(p, (17.2, 8.7), (17.2, 9.6)));
-            ends.min(arms).min(path(p, &[(9.7, 12.5), (14.3, 12.5)])).min(seg(p, (12.0, 12.5), (12.0, 15.3))) - h
-        }
+        "fork" => line::fork_away(p.0, p.1, h),
         "eye" => {
             // two bows; `full` opens them
             let open = full.clamp(0.0, 1.0);

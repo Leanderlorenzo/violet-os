@@ -22,7 +22,7 @@ impl Stage {
     fn tap(&mut self, at: (f32, f32)) {
         self.touch(TOUCH_DOWN, at);
         self.touch(TOUCH_UP, at);
-        self.goes(40);
+        self.goes(80);
     }
     fn goes(&mut self, pictures: usize) {
         for _ in 0..pictures {
@@ -115,20 +115,25 @@ fn one_finger_opens_slides_and_chooses() {
     let sign = Stage::sign(Key::Next);
     s.touch(TOUCH_DOWN, sign);
     assert!(s.k.choose.is_some() && s.k.pressed == Some(Key::Next));
+    // (it stays, and the menu opens under it)
+    s.goes(12);
     let to = s.row("Deutsch");
     for n in 1..=12 {
         let k = n as f32 / 12.0;
         s.touch(TOUCH_MOVE, (sign.0 + (to.0 - sign.0) * k, sign.1 + (to.1 - sign.1) * k));
     }
     s.touch(TOUCH_UP, to);
-    s.goes(40);
+    s.goes(80);
     assert!(tongue::now().id == "de" && s.k.choose.is_none() && s.k.pressed.is_none() && s.text == "hello");
-    // over the letters and up there
+    // over the letters and up there: nothing is chosen, nothing typed, and it stays open
     s.touch(TOUCH_DOWN, sign);
+    s.goes(12);
     s.touch(TOUCH_MOVE, (330.0, 600.0));
     s.touch(TOUCH_UP, (330.0, 600.0));
-    s.goes(40);
-    assert!(tongue::now().id == "de" && s.k.choose.is_none() && s.text == "hello");
+    s.goes(80);
+    assert!(tongue::now().id == "de" && s.k.choose.is_some() && s.text == "hello");
+    s.tap((330.0, 600.0));
+    assert!(s.k.choose.is_none() && s.text == "hello");
     // a letter under a second touch beside it is not typed either; the next one is
     let g = |s: &Stage| { let k = s.k.all(Page::Letters).into_iter().find(|k| k.0 == Key::Char('p')).unwrap(); (k.1 + k.3 / 2.0, k.2 + k.4 / 2.0) };
     s.tap(sign);
@@ -136,6 +141,22 @@ fn one_finger_opens_slides_and_chooses() {
     assert!(s.text == "hello" && s.k.choose.is_none());
     s.tap(g(&s));
     assert_eq!(s.text, "hellop");
+    // and while it is still on its way back one types on
+    s.tap(sign);
+    s.touch(TOUCH_DOWN, (180.0, 100.0));
+    s.touch(TOUCH_UP, (180.0, 100.0));
+    s.goes(3);
+    assert!(s.k.choose.as_ref().is_some_and(|m| m.menu.goes()));
+    let p = g(&s);
+    s.touch(TOUCH_DOWN, p);
+    s.touch(TOUCH_UP, p);
+    assert_eq!(s.text, "hellopp");
+    // or has it back
+    s.touch(TOUCH_DOWN, sign);
+    s.touch(TOUCH_UP, sign);
+    s.goes(60);
+    assert!(s.k.choose.as_ref().is_some_and(|m| !m.menu.goes() && m.menu.far() == 1.0));
+    s.tap((180.0, 100.0));
 }
 
 /// While it stands every touch is the keyboard's, wherever it falls (`device::over`): an application is told of one far down on the keyboard, and the menu knows where it was. A finger stays whose it was; and whoever loses the glass, or is
@@ -159,8 +180,10 @@ fn all_of_the_glass_is_the_menus_while_it_stands() {
     let (x, y) = event(TOUCH_DOWN, 300, 300);
     assert!(y >= TOP && y == 300 + glass::over::BELOW);
     assert!(s.k.touch_at(TOUCH_DOWN, x, y, "", s.now).is_empty());
-    assert_eq!(event(TOUCH_UP, 310, 310).1, 310 + glass::over::BELOW, "until it lifts, though the menu goes");
-    s.goes(40);
+    let (x, y) = event(TOUCH_UP, 310, 310);
+    assert_eq!(y, 310 + glass::over::BELOW, "until it lifts");
+    s.k.touch_at(TOUCH_UP, x, y, "", s.now);
+    s.goes(80);
     assert!(s.k.choose.is_none() && event(TOUCH_DOWN, 300, 300) == (300, 300));
     event(TOUCH_UP, 300, 300);
     // a call: somebody else has the glass
@@ -263,34 +286,36 @@ fn films_of_both_menus() {
     }
 }
 
-/// (The owner, 28 December: "no glitches also when closing right now; the icon glitches".) The sign a menu came out of stands where it is and as it is, to the bit, from the picture before to the one after: while the card comes, stands, goes, is chosen from and is turned
-/// round; by day and in the dark. And once the card is gone the keyboard is the one it was.
+/// (The owner, 28 December: "no glitches also when closing right now; the icon glitches". And the next day, of the menu: "REA Apple's animation for that interaction exactly": there the key is the drop.) The sign goes with its key: it is gone
+/// before the card stands, never seen twice, and never brighter or darker for one picture; and once the menu has gone everything is as it was before, to the bit. The other sign stands still all the while.
 #[test]
-fn the_sign_is_the_same_in_every_picture() {
+fn the_sign_goes_with_its_key_and_is_back_as_it_was() {
     let (_held, _phone) = held();
     for of in [Key::Mod, Key::Next] {
         for dark in [false, true] {
             let mut s = Stage::new(Keyboard::with_action("send").without_words());
             s.goes(30);
-            let (x, y) = Stage::sign(of);
-            let part = |px: &[u32]| (-26..26).flat_map(|j| (-26..26).map(move |i| (i, j))).filter(|(i, j)| i * i + j * j < 26 * 26).map(|(i, j)| px[(((y * 2.0) as i32 + j) * 720 + (x * 2.0) as i32 + i) as usize]).collect::<Vec<_>>();
             let before = s.picture(dark);
-            let sign = part(&before);
-            let mut same = |s: &mut Stage, n: usize, what: &str| for k in 0..n { s.goes(1); assert!(part(&s.picture(dark)) == sign, "{of:?} dark {dark}: {what}, picture {k}"); };
-            s.touch(TOUCH_DOWN, (x, y));
-            same(&mut s, 5, "it comes");
-            s.touch(TOUCH_UP, (x, y));
-            same(&mut s, 40, "it comes and stands");
+            let sign = Stage::sign(of);
+            s.touch(TOUCH_DOWN, sign);
+            s.goes(2);
+            s.touch(TOUCH_UP, sign);
+            let seen = |s: &Stage| s.k.choose.as_ref().map_or(1.0, |m| m.menu.pour().sign().2);
+            let mut way: Vec<f32> = (0..50).map(|_| { s.goes(1); seen(&s) }).collect();
+            assert!(way[0] > 0.4 && way[3] < 0.12 && way[49] == 0.0 && way.windows(2).all(|w| w[1] <= w[0] + 1e-4), "{way:?}");
             s.touch(TOUCH_DOWN, (180.0, 200.0));
             s.touch(TOUCH_UP, (180.0, 200.0));
-            same(&mut s, 40, "it goes");
+            way = (0..80).map(|_| { s.goes(1); seen(&s) }).collect();
+            assert!(way[5] > 0.2 && way[79] == 1.0 && way.windows(2).all(|w| w[1] >= w[0] - 0.02), "{way:?}");
             assert!(s.k.choose.is_none() && s.picture(dark) == before);
             // turned round on its way: a finger that has hardly come down
-            s.touch(TOUCH_DOWN, (x, y));
-            same(&mut s, 7, "it comes again");
-            s.touch(TOUCH_MOVE, (180.0, 200.0));
+            s.touch(TOUCH_DOWN, sign);
+            s.goes(6);
+            s.touch(TOUCH_UP, sign);
+            s.goes(4);
+            s.touch(TOUCH_DOWN, (180.0, 200.0));
             s.touch(TOUCH_UP, (180.0, 200.0));
-            same(&mut s, 40, "and is turned round");
+            s.goes(80);
             assert!(s.picture(dark) == before);
         }
     }
@@ -315,15 +340,22 @@ fn nothing_of_a_covered_key_sticks_out_beside_the_card() {
             s.touch(TOUCH_DOWN, Stage::sign(of));
             s.touch(TOUCH_UP, Stage::sign(of));
             let all: Vec<_> = s.k.all(page).into_iter().filter(|k| !is_sign(k.0)).collect();
-            let turns = |s: &mut Stage, to: usize| for n in 0..to {
-                s.goes(1);
-                let m = &s.k.choose.as_ref().expect("it stands").menu;
-                for k in &all {
-                    let place = [k.1, k.2, k.3, k.4];
-                    assert!(m.pour().body().covers(place) > 0.0 || m.spares(place) == 1.0, "{board} {:?}, picture {n}: it goes before the card is there", k.0);
+            let turns = |s: &mut Stage, to: usize| {
+                let mut under = vec![(false, 1.0f32); all.len()];
+                for n in 0..to {
+                    s.goes(1);
+                    let m = &s.k.choose.as_ref().expect("it stands").menu;
+                    for (k, (was, seen)) in all.iter().zip(&mut under) {
+                        let place = [k.1, k.2, k.3, k.4];
+                        *was |= m.pour().body().covers(place) > 0.0;
+                        let now = m.spares(place);
+                        assert!(*was || now == 1.0, "{board} {:?}, picture {n}: it goes before the card is there", k.0);
+                        assert!(now <= *seen, "{board} {:?}, picture {n}: the card goes beyond its place, and what is gone under it does not come back for that", k.0);
+                        *seen = now;
+                    }
                 }
             };
-            turns(&mut s, 45);
+            turns(&mut s, 60);
             let m = &s.k.choose.as_ref().unwrap().menu;
             let (card, edge) = (m.pour().card, if of == Key::Next { m.card()[0] } else { m.card()[0] + m.card()[2] });
             let keys_end = if of == Key::Next { all.iter().map(|k| k.1).fold(360.0, f32::min) } else { all.iter().map(|k| k.1 + k.3).fold(0.0, f32::max) };
@@ -349,7 +381,7 @@ fn nothing_of_a_covered_key_sticks_out_beside_the_card() {
             assert!(hidden > 8, "{hidden}");
             s.touch(TOUCH_DOWN, (180.0, 300.0));
             s.touch(TOUCH_UP, (180.0, 300.0));
-            s.goes(60);
+            s.goes(90);
             assert!(s.k.choose.is_none());
             for (dark, was) in [false, true].into_iter().zip(before) {
                 let far = s.picture(dark).iter().zip(&was).enumerate().find(|(_, (a, b))| a != b).map(|(n, (a, b))| format!("{:08x} for {:08x} at {}, {}", a, b, n % 720, n / 720));

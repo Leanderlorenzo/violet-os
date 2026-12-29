@@ -39,7 +39,7 @@ The extractor:
 | **C** | **Passcode, root-key & biometric confidentiality:** `OPEN_RT`, `OPEN_APP`, and `PROCMGR` have zero direct or transitive `Read`/`Write`/`Control` authority to `FG_PA_ROOT_KEY` (strictly RO in `STORAGE` + `SENTINEL`), Touch SPI/GPIO/mbox, Display↔Storage passcode page, UFSHCI + UFS DMA, Sentinel private heap, BT sealing key, SMC caps, and Fingerprint MMIO/TA/SHM/DB window. | **PASS** (24 sensitive objects across 14 categories) |
 | **D1** | **No `Grant` on trusted-service IPC endpoints:** zero `grant()`-minted service endpoints (`RUNTIME`, `DISPLAY`, `SENTINEL`, `PROCMGR`, `NET`, `BT`, `FILES`, `GPU`, `life`) carry `seL4_CapRights_Grant`. | **PASS** |
 | **D** | **No capability smuggling across untrusted boundary (strict, all endpoints):** zero IPC endpoints shared between `OPEN_RT`/`OPEN_APP` and any trusted service carry `seL4_CapRights_Grant`. | **PASS** (56 cross-boundary edges checked) |
-| **E** | **Physical region disjointness:** all 223 extracted physical regions (MMIO, DRAM, FB/FB1, WLAN, Camera, GPU, FP, `/apps`, surfaces, 2 GiB `fg_pool[]`) are pairwise disjoint. | **PASS** |
+| **E** | **Physical region disjointness:** all 245 extracted physical regions (MMIO, DRAM, FB/FB1, WLAN, Camera, GPU, FP, `/apps`, surfaces, 2 GiB `fg_pool[]`) are pairwise disjoint. | **PASS** |
 
 ### Real Bug Found & Fixed: Over-Broad `Grant` Right on `fault_ep`
 
@@ -80,6 +80,8 @@ python3 -m tools.cap_verify \
   --fogona-header /tmp/mutated_fogona_supervisor.h \
   --supervisor /tmp/mutated_supervisor.c
 ```
+
+One of the tests replays the order in which the supervisor takes device memory against the untypeds the kernel makes of `board.dts`: a window behind one that was taken already stops the supervisor before its USB is up (`TestDeviceMemoryIsTakenInOrder`). It counts neither slots nor page tables.
 
 ## seL4 proof coverage
 

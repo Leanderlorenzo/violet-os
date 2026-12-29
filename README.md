@@ -1,4 +1,4 @@
-# Violet OS, version 28, designed by Leanderlorenzo
+# Violet OS, version 29 in work, designed by Leanderlorenzo
 
 **[Get it onto your phone](GET-VIOLET-OS.md)** · **[See and try the design](https://leanderlorenzo.github.io/violet-os-canvas/)**
 
@@ -118,7 +118,7 @@ Each component is a package in the [catalog](image/catalog/components.json); its
 | 22 | [Audio](services/audio/README.md) | Speaker, headphones, jack, volume buttons, microphone, and open apps' PCM. |
 | 23 | [Bluetooth service](services/bluetooth/README.md) | AArch64: the Bluetooth controller's HCI pages (Radio drives the Moto G Pure controller), the HCI multiplexer and the Bluetooth host (pairing, bonds, GATT, HID, A2DP and AVRCP), and the pairing prompt, asked of Display on its own capability and answered to it alone. The Open Runtime forwards its apps' `/dev/violet/hci` and `/dev/violet/bluetooth` calls and maps none of those pages; the bond store goes through its file system sealed with a key Storage derives from the device root key, which it never holds. The 32-bit Open Runtime runs the host itself. |
 | 24 | [Open Runtime](runtime/open/README.md) | Runs Linux ARM programs from `/apps`. |
-| 25 | [Camera](services/camera/README.md) | The rear camera's sensor, receiver and frames, for open apps' `/dev/violet/camera` (no app uses it now). |
+| 25 | [Camera](services/camera/README.md) | The camera's sensors, receiver and frames, for open apps' `/dev/violet/camera` and `/dev/violet/camera-still` (the [Camera app](apps/open/camera/src/main.rs), the Agent's code reader). |
 | 26 | [Sentinel](system/sentinel/README.md) | Decides the Open Runtime's capability policy and paths, keeps the user's consent answers (sealed on disk) and runs the Shield's on-device scorer, in its own address space. The Open Runtime asks it and refuses without a clear yes; it does not constrain a compromised Open Runtime, which supplies every input. |
 | 27 | [Process manager](system/procmgr/README.md) | Every open app's memory: the app pool's pages, the apps' page directories, CNodes, threads and kernel memory, the frame ledger and the ELF loader. The Open Runtime asks it to map a fault, copy into or out of an app (checked against that app's own regions), load a program or fork; it holds none of those capabilities and sees no app page but the screen surfaces it shares. |
 | 28 | [Network bridge](services/net/README.md) | AArch64: open apps' TCP and UDP sockets and the phone's resolver, over the pages Radio (in QEMU the emulator's relay) serves them through. The Open Runtime forwards each socket call and maps none of those pages; a request about a slot is served only for the owner it was opened for. The 32-bit Open Runtime keeps them itself. |
@@ -138,7 +138,7 @@ Radio carries the Bluetooth controller's HCI on the Moto G Pure, since the contr
 | Audio | Mac speakers and microphone | Speaker, headphones, jack, Volume Down and microphone (Volume Up not yet) | RAM fixture |
 | Bluetooth LE | No radio | With Wi-Fi joined or Phone Internet hosted, Settings and apps can use the [Bluetooth host](services/bluetooth/README.md). Earlier handset tests covered Mac pairing, encrypted GATT reads, a retained bond across restart and [bitchat](apps/open/bitchat/README.md) over raw HCI. Keyboards and mice have host tests only. | The controller has [a UART of its own](targets/moto-g-play-2024/README.md#bluetooth) and needs no Wi-Fi. On the handset it starts, finds nearby devices, powers off when idle and starts again. LE pairing is not yet tried |
 | Bluetooth headphones (AArch64) | [Opt-in virtual controller and stereo sink](services/bluetooth/README.md#qemu-stereo-sink) with SBC capture and AVRCP controls | Dual-mode controller and BR/EDR inquiry observed. Pairing and A2DP playback with physical headphones remain unverified. | Beats Studio Pro paired, reconnected after a restart and took a steady A2DP stream from Music for 30 seconds. Long playback, range and headset buttons remain untested. |
-| Camera | A synthetic sensor (colour bars) | Rear Hi-1336 at 1280 × 720, 30 frames per second (the service; no app ships for it now) | RAM fixture |
+| Camera | A synthetic sensor (colour bars) | Rear Hi-1336 at 1280 × 720, 30 frames per second | Rear S5KJNS at 4080 × 3072 and front OV08F10 at 3264 × 2448: live preview and full-size stills ([what is verified](targets/moto-g-play-2024/README.md#cameras)) |
 | Open apps | Rust, C, Go and Python, with screen, touch, audio and TCP | Rust, C, Go and Python; PCM audio; TCP over Wi-Fi | Home and Settings verified on the handset |
 | Cores | Four (AArch64; the apps on cores 1-3) | Eight, both MT6762 clusters (the app in front on core 1, the others on 2-7; [SMP](targets/moto-g-pure/README.md#smp)) | One active AArch64 core |
 

@@ -18,7 +18,7 @@ pub struct Glass {
 }
 
 /// The words of a place (runtime/open/toplayer.rs `Place::WORDS`).
-pub const PLACE: usize = 17;
+pub const PLACE: usize = 25;
 
 const NONE: Rect = Rect::new(0, 0, 0, 0);
 fn both(a: Rect, b: Rect) -> Rect {
@@ -44,7 +44,7 @@ impl Glass {
 
     /// Show a frame in which `changed` is another than in the last one: `paint` draws what the picture behind lacks.
     /// `place` is what the runtime goes by (`Place` there): how many rows hold anything, how much of its light the rest keeps (of 256), what
-    /// the band does, where a finger is the edge's, where the page is out of focus, and from which row on something stands at the foot of the glass, with where a finger is that's.
+    /// the band does, where a finger is the edge's, where the page is out of focus, from which row on something stands at the foot of the glass, with where a finger is that's, and how one sees through it (glaze.rs `Figure`).
     /// Milliseconds the drawing took, and the handing over.
     pub fn show(&mut self, changed: Rect, place: [i32; PLACE], paint: impl FnOnce(&mut [Color], Rect)) -> [f64; 2] {
         let began = std::time::Instant::now();

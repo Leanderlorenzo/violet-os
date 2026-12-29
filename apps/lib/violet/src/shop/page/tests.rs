@@ -51,7 +51,8 @@ fn a_page_runs_free_to_the_glass_and_what_floats_over_it_is_asked_first() {
     // the page's name has gone with it, the row there is seen through the veil, right up to the key, which stands clear over it, in the grey it always has
     let grey = |x: f32, y: f32| whole.px[(y * SCALE) as usize * crate::W + (x * SCALE) as usize] & 255;
     let (key, tile) = (p::DISC_Y + 22.0, st::TILE & 255);
-    assert_eq!([200.0, 294.0, 302.0].map(|x| grey(x, 60.0)), [grey(250.0, 60.0); 3], "nothing white round it");
+    // (a tone between two steps is some of the one and some of the other: edges/even.rs)
+    assert!([200.0, 294.0, 302.0].iter().all(|x| grey(*x, 60.0).abs_diff(grey(250.0, 60.0)) <= 1), "nothing white round it");
     assert!(grey(200.0, 60.0) > grey(200.0, 88.0) && grey(200.0, 88.0) > tile && grey(200.0, 60.0) < 255 && grey(200.0, 130.0) == tile, "{:?}", [60.0, 88.0, 130.0].map(|y| grey(200.0, y)));
     assert!([310.0, 344.0].iter().all(|x| grey(*x, key) == tile), "{:x}", grey(310.0, key));
 }

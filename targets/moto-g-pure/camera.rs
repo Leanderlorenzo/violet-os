@@ -301,6 +301,15 @@ fn exposure(level: u32) -> (u32, u32) {
     let gain16 = ((total * 16) / u64::from(lines)).clamp(16, 256) as u32;
     (lines, gain16 - 16)
 }
+pub const OWN_EXPOSURE: bool = false;
+/// No stills here: apps keep a preview frame instead.
+pub fn still_request() -> bool {
+    false
+}
+pub fn still_take() -> Option<crate::process::Still> {
+    None
+}
+pub fn still_release() {}
 pub fn set_exposure(level: u32) {
     let (lines, gain) = exposure(level);
     sensor_w8(0x020d, 0);

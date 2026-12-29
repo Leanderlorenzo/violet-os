@@ -203,7 +203,7 @@ pub fn device_cap(path: &str) -> Result<Option<Cap>, ()> {
         "audio" => Ok(Some(Cap::AudioOut)),
         "mic" => Ok(Some(Cap::Mic)),
         "usb-serial" => Ok(Some(Cap::UsbSerial)),
-        "camera" => Ok(Some(Cap::Camera)),
+        "camera" | "camera-still" => Ok(Some(Cap::Camera)),
         "hci" => Ok(Some(Cap::Hci)),
         "bluetooth" => Ok(Some(Cap::Bluetooth)),
         "bio" => Ok(Some(Cap::Biometrics)),

@@ -52,6 +52,8 @@ pub enum Kind {
     },
     /// Frames from the Camera service; `seen` is the last frame returned.
     Camera { seen: u32 },
+    /// A full-size frame it holds: the request's number and how much was read.
+    CameraStill { number: u32, at: usize },
     /// The microphone stream (16 kHz s16 mono); `seen` counts samples read.
     /// `revoked`: mic capability was revoked while open (capture already stopped).
     Mic { seen: u32, revoked: bool },
@@ -144,6 +146,9 @@ impl Drop for OpenFile {
         }
         if let Kind::Camera { .. } = self.kind {
             camera::want(false);
+        }
+        if let Kind::CameraStill { number, .. } = self.kind {
+            camera::still_close(number);
         }
         if let Kind::Mic { revoked: false, .. } = self.kind {
             mic::close();
@@ -448,6 +453,18 @@ fn text(x: usize, y: usize, s: &str, scale: usize, color: u32) {
 pub mod camera {
     const PAGE: *mut u32 = 0x0912_0000 as *mut u32;
     const WINDOW: usize = 0x0b00_0000;
+    /// What is mapped of the window, for previews and for stills
+    /// (supervisor.c camera_frames, fogona_supervisor.h fogona_camera_frame and fogona_camera_raw).
+    #[cfg(fogona_board)]
+    const MAPPED: [core::ops::Range<usize>; 2] = [0..0xc0_0000, 0x100_0000..0x200_0000];
+    #[cfg(not(fogona_board))]
+    const MAPPED: [core::ops::Range<usize>; 2] = [0..0x40_0000, 0..0x40_0000];
+    /// A frame's place in this address space, if all of it is in `range`: Camera
+    /// is another process, and its word alone is not enough to read by.
+    fn within(range: &core::ops::Range<usize>, offset: u32, stride: u32, height: u32) -> Option<(usize, usize)> {
+        let (offset, bytes) = (offset as usize, (stride as usize).checked_mul(height as usize)?);
+        (offset >= range.start && offset.checked_add(bytes)? <= range.end).then_some((WINDOW + offset, bytes))
+    }
     fn get(i: usize) -> u32 {
         unsafe { PAGE.add(i).read_volatile() }
     }
@@ -463,8 +480,33 @@ pub mod camera {
     }
     pub fn flip() -> u32 {
         let next = if get(1) == 0 { 1 } else { 0 };
+        look(None);
         unsafe { PAGE.add(1).write_volatile(next) };
         next
+    }
+    /// Exposure and focus go by this place of the picture (x | y << 16, 1024ths of the frame as the
+    /// sensor lies), or by its middle again. Words 4 to 6; word 7 counts the places.
+    pub fn look(at: Option<(u32, u32)>) {
+        lighter(0);
+        let number = match at {
+            Some((x, y)) => {
+                set(5, x.min(1023) | y.min(1023) << 16);
+                set(7, get(7).wrapping_add(1).max(1) & 0xff_ffff);
+                get(7)
+            }
+            None => 0,
+        };
+        core::sync::atomic::fence(core::sync::atomic::Ordering::Release);
+        set(4, number);
+    }
+    /// And so many eighths of a stop lighter there.
+    pub fn lighter(eighths: i32) {
+        set(6, eighths.clamp(-16, 16) as u32);
+    }
+    pub fn status() -> alloc::string::String {
+        // (looks: 0 it gets the place touched sharp and light, 1 it has, 2 the middle counts)
+        let looks = if get(4) == 0 { 2 } else if get(52) >> 2 == get(4) { get(52) & 3 } else { 0 };
+        alloc::format!("facing={} exposure={} gain={} looks={}\n", facing(), get(38), get(39), looks)
     }
     /// An app has the camera on (the band's CAM).
     pub fn wanted() -> bool {
@@ -507,7 +549,7 @@ pub mod camera {
         let (state, error) = (get(9), get(16));
         let frames = get(10);
         let h = [0x3146_4356, frames, get(12), get(13), get(14), get(15), get(17), state | error << 8];
-        let frame = (state == 2).then(|| (WINDOW + get(11) as usize, (h[4] * h[3]) as usize));
+        let frame = if state == 2 { within(&MAPPED[0], get(11), h[4], h[3]) } else { None };
         static LAST: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(u32::MAX);
         let sig = (state << 24) ^ error;
         if LAST.swap(sig, core::sync::atomic::Ordering::Relaxed) != sig {
@@ -519,6 +561,54 @@ pub mod camera {
             dvdd();
         }
         (h, frame)
+    }
+
+    // ---------- stills (words 2, 3 and 40..=50) ----------
+    fn set(i: usize, v: u32) {
+        unsafe { PAGE.add(i).write_volatile(v) }
+    }
+    pub const STILL_HEADER: usize = 64;
+    pub enum Still {
+        Coming,
+        Failed,
+        /// The CameraStill header (abi.rs) and where the pixels are.
+        Ready([u32; STILL_HEADER / 4], usize, usize),
+    }
+    /// Ask for a still: its number, or None while another one is in use.
+    pub fn still_open() -> Option<u32> {
+        let last = get(2);
+        if get(3) != last {
+            return None;
+        }
+        let number = last.wrapping_add(1).max(1);
+        set(2, number);
+        Some(number)
+    }
+    /// Done with it, whether or not it ever came.
+    pub fn still_close(number: u32) {
+        if get(2) == number {
+            set(3, number);
+        }
+    }
+    pub fn still(number: u32) -> Still {
+        if get(40) != number {
+            return Still::Coming;
+        }
+        core::sync::atomic::fence(core::sync::atomic::Ordering::Acquire);
+        let [offset, width, height, stride, format, sensor, exposure, gain, lens] = core::array::from_fn(|i| get(42 + i));
+        let place = if get(41) == 0 { within(&MAPPED[1], offset, stride, height) } else { None };
+        static LAST: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+        if LAST.swap(number, core::sync::atomic::Ordering::Relaxed) != number {
+            super::super::Log::line(format_args!(
+                "camera: still {number} {} {width}x{height} sensor=0x{sensor:x} shutter={exposure}us gain={gain}/256 lens={lens} previews={} lost={} csid=0x{:x} rx=0x{:x}",
+                if place.is_some() { "ready" } else { "refused" },
+                get(10), get(37), get(36), get(20)
+            ));
+        }
+        let Some((at, bytes)) = place else { return Still::Failed };
+        let mut h = [0u32; STILL_HEADER / 4];
+        h[..11].copy_from_slice(&[0x3153_4356, bytes as u32, width, height, stride, format, sensor, exposure, gain, lens, facing()]);
+        Still::Ready(h, at, bytes)
     }
 }
 
@@ -1836,6 +1926,8 @@ impl Runtime {
         }
         // (and what the phone's top edge wants laid again: the page is whole now, toplayer.rs `Waits`)
         let [x0, y0, x1, y1] = self.shell.top.waits.drew(sys::now_ns()).map_or([x0, y0, x1, y1], |t| [x0.min(t[0]), y0.min(t[1]), x1.max(t[2]), y1.max(t[3])]);
+        // (and what is seen of it through a piece of glass, somewhere else than where it lies)
+        let [x0, y0, x1, y1] = self.shell.top.place.pane.map_or([x0, y0, x1, y1], |p| p.with([x0, y0, x1, y1]));
         let union = |p: [u32; 4]| [p[0].min(x0), p[1].min(y0), p[2].max(x1), p[3].max(y1)];
         s.pending = Some(match s.pending {
             Some((p, since, took)) => (union(p), since, took),
@@ -1906,6 +1998,10 @@ impl Runtime {
                 self.shell.moving.parts.over(pid, part, unsafe { core::slice::from_raw_parts_mut(fb as *mut u32, WIDTH * HEIGHT) });
             }
             super::scanout::wrote(x0, y0, x1, y1);
+            match super::scanout::pane_took() {
+                0 => {}
+                ns => self.frames.glass.add(ns),
+            }
             if turn.is_none() && (full_screen || carried_clean) {
                 super::scanout::mark_clean_current(pid, s.presents, s.shown);
             }
@@ -2180,6 +2276,7 @@ impl Runtime {
             #[cfg(target_arch = "aarch64")]
             Kind::Audio { interrupted, media, .. } if *interrupted != 0 => if *media { 0 } else { 8 },
             Kind::Audio { at, .. } => if pcm_room(*at) > 0 { 4 } else { 0 },
+            Kind::CameraStill { number, .. } => (!matches!(camera::still(*number), camera::Still::Coming)) as u32,
             Kind::Camera { seen } => (camera::frames() != *seen && self.focused && self.foreground == Some(i) && !super::trusted_ui::covers()) as u32,
             Kind::Mic { seen, revoked } => {
                 if super::mic_policy::mic_fd_revoked(*revoked, self.holds(i, Cap::Mic)) {
@@ -2465,6 +2562,28 @@ impl Runtime {
                     return if len < 2 { EINVAL } else { EAGAIN };
                 }
                 v
+            }
+            Kind::CameraStill { number, at } => {
+                let (header, pixels, bytes) = match camera::still(*number) {
+                    camera::Still::Coming => return EAGAIN,
+                    camera::Still::Failed => return EIO,
+                    camera::Still::Ready(header, pixels, bytes) => (header, pixels, bytes),
+                };
+                // At most 1 MiB at a time: this loop serves every app.
+                let want = (len as usize).min(1 << 20);
+                let header: [u8; camera::STILL_HEADER] = unsafe { core::mem::transmute(header) };
+                let part = if *at < header.len() {
+                    &header[*at..(*at + want).min(header.len())]
+                } else {
+                    let from = (*at - header.len()).min(bytes);
+                    unsafe { core::slice::from_raw_parts((pixels + from) as *const u8, want.min(bytes - from)) }
+                };
+                let app = self.apps[i].as_mut().unwrap();
+                if !app.space.write(&mut self.k, &mut self.pool, buf, part) {
+                    return EFAULT;
+                }
+                *at += part.len();
+                return part.len() as i32;
             }
             Kind::Camera { seen } => {
                 // Only the app on screen sees frames (not while the phone
@@ -3262,8 +3381,20 @@ impl Runtime {
                     String::from("error not in front\n")
                 } else {
                     let val = match words.next() {
+                        // How the preview is exposed, for its colours (services/camera W_EXPOSURE, W_GAIN).
+                        Some("status") => return camera::status(),
                         Some("flip") => camera::flip(),
                         Some("facing") => camera::facing(),
+                        // `look X Y`: 1024ths of the frame as the sensor lies; `look`: the middle.
+                        Some("look") => {
+                            let mut n = || words.next()?.parse().ok();
+                            camera::look(n().zip(n()));
+                            0
+                        }
+                        Some("lighter") => {
+                            camera::lighter(words.next().and_then(|n| n.parse().ok()).unwrap_or(0));
+                            0
+                        }
                         _ => return String::from("error unknown\n"),
                     };
                     let mut s = String::new();

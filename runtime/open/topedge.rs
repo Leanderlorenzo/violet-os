@@ -7,7 +7,7 @@
 //! know of it, and cannot draw over it. The camera's disc and the lamps of the microphone and the
 //! camera stay Display's, above both.
 //!
-//! - **Place.** With each frame (seventeen words after `PresentRect`'s own, `Place::read`) it says how many
+//! - **Place.** With each frame (twenty-five words after `PresentRect`'s own, `Place::read`) it says how many
 //!   rows from the top hold anything, how bright the rest of the screen stays (256 all of it) and how much lighter it is (`toplayer::lighten`), whether the
 //!   time and the charge step aside (`BAND_*`), where a finger is its own, whether every finger is,
 //!   where the page is out of focus while Violet looks at it (fog.rs), and from which row on something of it
@@ -178,7 +178,14 @@ impl Runtime {
                 if key.is_some() {
                     self.shell.top.volume_ns = now + VOLUME_HELD_NS;
                 }
-                if let Some(line) = self.shell.top.volume.hears(v.value, VOLUME_MAX, v.tail[0], key) {
+                if self.camera && super::camera::wanted() {
+                    // (the camera's shutter: the application in front hears the key, and nothing gets louder or quieter)
+                    let (pressed, before) = self.shell.top.volume.shutter(v.value, v.tail[0]);
+                    before.into_iter().for_each(|level| drop(request(EXECUTE, VOLUME, level)));
+                    if let (true, Some(front)) = (pressed, self.foreground) {
+                        self.event(front, InputEvent { timestamp_us: now / 1000, kind: EVENT_KEY_DOWN, code: KEY_VOL_UP, x: 0, y: 0, value: 1 });
+                    }
+                } else if let Some(line) = self.shell.top.volume.hears(v.value, VOLUME_MAX, v.tail[0], key) {
                     self.top_news(line);
                 }
             }
@@ -228,7 +235,7 @@ impl Runtime {
         } else if place.fog.is_none() && was.fog.is_some() {
             super::super::scanout::haze(None);
         }
-        super::super::scanout::set_top(place.seen().then(|| super::super::scanout::TopFrame { pages, base, rows: place.rows, foot: place.foot, keep: place.keep, lighter: place.lighter, band: if place.rests() { super::super::toplayer::BAND_REST } else { place.band.max(super::super::toplayer::BAND_EARS) }, fog: place.fog }), true);
+        super::super::scanout::set_top(place.seen().then(|| super::super::scanout::TopFrame { pages, base, rows: place.rows, foot: place.foot, keep: place.keep, lighter: place.lighter, pane: place.pane, band: if place.rests() { super::super::toplayer::BAND_REST } else { place.band.max(super::super::toplayer::BAND_EARS) }, fog: place.fog }), true);
         let first = !core::mem::replace(&mut self.shell.top.shown, true);
         let own = [r.x.min(WIDTH as u32), r.y.min(HEIGHT as u32), r.x.saturating_add(r.width).min(WIDTH as u32), r.y.saturating_add(r.height).min(HEIGHT as u32)];
         let mut t = place.touched(&was, own);
@@ -375,6 +382,23 @@ impl Runtime {
         true
     }
 
+    /// How light the app in front is in eight places round (x, y), `r` from it, from the right on clockwise: for what is of glass there (apps/open/topedge/src/glaze.rs).
+    fn top_grounds(&self, [x, y, r]: [i32; 3]) -> String {
+        let s = self.foreground.and_then(|i| self.apps[i].as_ref()).and_then(|a| a.surface.as_ref()).filter(|s| s.has_frame);
+        let r = r.clamp(0, 256);
+        let mut out = String::new();
+        for (dx, dy) in [(16, 0), (11, 11), (0, 16), (-11, 11), (-16, 0), (-11, -11), (0, -16), (11, -11)] {
+            let mut sum = 0;
+            for k in [12, 16, 20] {
+                let [x, y] = [(x.clamp(0, 720) + r * dx * k / 256, WIDTH), (y.clamp(0, 1600) + r * dy * k / 256, HEIGHT)].map(|(v, n)| v.clamp(0, n as i32 - 1) as usize);
+                let c = s.map_or(0xffff_ffff, |s| unsafe { (s.byte(s.shown as usize * BUFFER_BYTES + y * STRIDE + x * 4) as *const u32).read_volatile() });
+                sum += ((c >> 16 & 255) * 3 + (c >> 8 & 255) * 6 + (c & 255)) / 30;
+            }
+            out += &alloc::format!("{sum} ");
+        }
+        out
+    }
+
     /// How light the app in front is where the edge's shapes lie over it: 0 to 255.
     fn top_ground(&self) -> u32 {
         let Some(s) = self.foreground.and_then(|i| self.apps[i].as_ref()).and_then(|a| a.surface.as_ref()).filter(|s| s.has_frame) else { return 255 };
@@ -422,7 +446,13 @@ impl Runtime {
             Some("take") => {
                 self.shell.top.news.take()
             }
-            Some("ground") => alloc::format!("{}\n", self.top_ground()),
+            Some("ground") => {
+                let mut n = || words.next().and_then(|w| w.parse().ok());
+                match (n(), n(), n()) {
+                    (Some(x), Some(y), Some(r)) => self.top_grounds([x, y, r]),
+                    _ => alloc::format!("{}\n", self.top_ground()),
+                }
+            }
             Some("pull") => String::from(self.top_pull(i, words.next().and_then(|w| w.parse().ok()).unwrap_or(0))),
             Some("gives") => {
                 let mut at = || words.next().and_then(|w| w.parse().ok()).unwrap_or(0);

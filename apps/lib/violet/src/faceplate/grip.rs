@@ -23,6 +23,8 @@ const OUT: f32 = 3.0;
 /// The corner is so far behind it, and what lies under the finger sinks by so much of its size.
 const AFTER: f32 = 0.85;
 const SINKS: f32 = 0.01;
+/// All of a quarter round a corner of 20: no handle is longer than its corner's quarter, or than this.
+const QUARTER: f32 = 21.6;
 /// Drawn out: so much longer for each point it is pulled, at most, and as much thinner.
 const DRAWN: (f32, f32) = (0.9, 7.0);
 const THINNER: f32 = 0.16;
@@ -113,22 +115,24 @@ impl Grip {
             return;
         }
         let seen = self.seen();
+        // (round a small corner it is as long as it was round one of 20, a quarter of a round: it goes on straight at both ends, along the two sides)
         let half = (seen.long * s / 2.0 / r.max(1.0)).min(std::f32::consts::FRAC_PI_4);
+        let on = (seen.long.min(QUARTER) * s / 2.0 - r * std::f32::consts::FRAC_PI_4).max(0.0);
         let (cx, cy) = (x + seen.out[0] * s * side, y + seen.out[1] * s);
         let tone = crate::canvas::mix(tones.0, tones.1, seen.ink);
-        swept(c, [cx, cy], r, seen.thick * s, if side < 0.0 { -std::f32::consts::PI * 0.75 } else { -std::f32::consts::FRAC_PI_4 }, half, tone, there.min(1.0));
+        swept(c, [cx, cy], r, seen.thick * s, if side < 0.0 { -std::f32::consts::PI * 0.75 } else { -std::f32::consts::FRAC_PI_4 }, (half, on), tone, there.min(1.0));
     }
 }
 
-/// A part of a ring with round ends, one coverage for all of it (two shapes over each other would show where they meet, in a tone that is half there). `at`: where its middle is (radians; 0 right, positive up).
-fn swept(c: &mut Canvas, [cx, cy]: [f32; 2], r: f32, wide: f32, at: f32, half: f32, tone: Color, there: f32) {
+/// A part of a ring with round ends, which go on straight for `on`, one coverage for all of it (two shapes over each other would show where they meet, in a tone that is half there). `at`: where its middle is (radians; 0 right, positive up).
+fn swept(c: &mut Canvas, [cx, cy]: [f32; 2], r: f32, wide: f32, at: f32, (half, on): (f32, f32), tone: Color, there: f32) {
     let ((ux, uy), h) = ((at.cos(), -at.sin()), wide / 2.0);
     let (sin, cos) = half.sin_cos();
     let (mut a, mut b) = ([f32::MAX; 2], [f32::MIN; 2]);
     for t in [-half, 0.0, half] {
         let p = [cx + r * (at + t).cos(), cy - r * (at + t).sin()];
         for i in 0..2 {
-            (a[i], b[i]) = (a[i].min(p[i] - h - r * (1.0 - cos) - 1.0), b[i].max(p[i] + h + r * (1.0 - cos) + 1.0));
+            (a[i], b[i]) = (a[i].min(p[i] - h - on - r * (1.0 - cos) - 1.0), b[i].max(p[i] + h + on + r * (1.0 - cos) + 1.0));
         }
     }
     let area = crate::Rect::new(a[0] as i32, a[1] as i32, b[0] as i32 + 1, b[1] as i32 + 1).intersect(c.clip());
@@ -137,7 +141,13 @@ fn swept(c: &mut Canvas, [cx, cy]: [f32; 2], r: f32, wide: f32, at: f32, half: f
             let (px, py) = (x as f32 + 0.5 - cx, y as f32 + 0.5 - cy);
             // (along its middle, and across it: both halves are the same)
             let (along, across) = (px * ux + py * uy, (px * uy - py * ux).abs());
-            let d = if across * cos <= along * sin { (px.hypot(py) - r).abs() } else { (along - r * cos).hypot(across - r * sin) } - h;
+            let d = if across * cos <= along * sin {
+                (px.hypot(py) - r).abs()
+            } else {
+                let (along, across) = (along - r * cos, across - r * sin);
+                let far = (across * cos - along * sin).clamp(0.0, on);
+                (along + far * sin).hypot(across - far * cos)
+            } - h;
             let cover = (0.5 - d).clamp(0.0, 1.0);
             if cover > 0.0 {
                 c.blend(x, y, tone, cover * there);

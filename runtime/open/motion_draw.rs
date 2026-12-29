@@ -24,7 +24,7 @@ use alloc::vec::Vec;
 
 #[path = "../../system/compositor/motion_math.rs"]
 #[allow(dead_code)]
-mod math;
+pub mod math;
 /// The loops over rows of pixels, compiled for speed.
 #[path = "pixels.rs"]
 pub mod pixels;

@@ -1618,8 +1618,22 @@ impl Runtime {
                 if self.focused && self.foreground == Some(i) && !super::trusted_ui::covers() {
                     super::device::camera::want(true);
                 }
+                super::device::camera::look(None);
                 // Only frames that complete after the open.
                 Kind::Camera { seen: super::device::camera::frames() }
+            }
+            "/dev/violet/camera-still" => {
+                if !super::device::camera::present(self.camera) {
+                    return Done(ENODEV);
+                }
+                // As the camera itself: only for the app on screen.
+                if !self.focused || self.foreground != Some(i) || super::trusted_ui::covers() {
+                    return Done(EAGAIN);
+                }
+                match super::device::camera::still_open() {
+                    Some(number) => Kind::CameraStill { number, at: 0 },
+                    None => return Done(EBUSY),
+                }
             }
             "/dev/violet/mic" => {
                 if !super::device::audio_present(self.audio) {

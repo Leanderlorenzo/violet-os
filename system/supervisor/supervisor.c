@@ -2117,7 +2117,8 @@ static void open_runtime(void) {
 #endif
 }
 // Camera's frame memory, 4 MiB at 0x0b000000 in Camera and, read-only, at
-// 0x0b000000 in the Open Runtime. On the handset it is physical 0xe0000000,
+// 0x0b000000 in the Open Runtime (the Moto G Play has 8 MiB more after it, for
+// its larger previews: fogona_supervisor.h fogona_camera_frame). On the handset it is physical 0xe0000000,
 // which CAMSV writes; the loader leaves "CAMM" at 0x43ffffd4 when no
 // reservation touches it. Both map it cacheable: Camera holds the (mapped)
 // frame capabilities in its slots from 8 and invalidates each slot's lines

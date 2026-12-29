@@ -1,8 +1,8 @@
 # Camera service
 
-Camera (component 25) runs the image sensor and delivers raw frames to open apps. Apps read them from `/dev/violet/camera` (see the [Open Runtime](../../runtime/open/README.md) and [abi.rs](../../runtime/open/abi.rs)); the built-in **Camera** app ([apps/open/camera](../../apps/open/camera/src/main.rs)) shows a live viewfinder from them.
+Camera (component 25) runs the image sensors and delivers raw frames to open apps: previews from `/dev/violet/camera`, and frames of the sensor's full size from `/dev/violet/camera-still` (see the [Open Runtime](../../runtime/open/README.md) and [abi.rs](../../runtime/open/abi.rs)). The built-in **Camera** app ([apps/open/camera](../../apps/open/camera/src/main.rs)) shows a viewfinder, takes pictures and keeps them on the phone. Turning raw frames into pictures is the app's work ([violet::photo](../../apps/lib/violet/src/photo/mod.rs)), not this service's.
 
-Only the Open Runtime talks to Camera, through one page the supervisor shares between them and a 4 MiB frame window:
+Only the Open Runtime talks to Camera, through one page the supervisor shares between them and a frame window of 4 MiB (12 MiB on the Moto G Play 2024):
 
 | Where | In Camera | In the Open Runtime |
 | --- | --- | --- |
@@ -11,11 +11,16 @@ Only the Open Runtime talks to Camera, through one page the supervisor shares be
 
 The Open Runtime sets word 0 (`W_WANT`) while the app on screen has `/dev/violet/camera` open. It clears it when that app closes the device, leaves the screen, or the phone sleeps. Camera then starts the sensor and fills three frame slots in turn. After a frame completes, Camera publishes the slot's offset (`W_OFFSET`), then counts the frame in `W_FRAMES`. A reader that sees `W_FRAMES` advance by at most one while it copies has a whole frame; the Open Runtime marks any other copy as torn. The other words give the state (off, starting, streaming, failed), the error, width, height, stride, format (the packing and the Bayer order) and the sensor's ID.
 
-Camera keeps a simple auto-exposure: every third frame it measures the frame's mean over a sparse grid and steps exposure by about 12% towards a quarter of full scale. Each board's backend maps the 0–255 exposure level onto its sensor.
+**Stills.** The Open Runtime writes a request's number to `W_STILL`. Camera answers it once, in `W_STILL_ANSWER` and then `W_STILL_SEQ`: an error (no sensor streams, the last still is in use, or the board has none), or the frame's offset from the window, its size and format, the shutter, the gain and the lens position. It leaves that memory alone until `W_STILL_DONE` names the request or `W_STILL` a newer one. If the camera is turned off before the frame has come, the request is answered with the error.
+
+**A place that is touched.** `W_POINT` numbers a place of the picture, `W_POINT_AT` says where it is and `W_LIGHTER` how much lighter it is wanted. A board that sets exposure and focus itself goes by that place until the picture has become another one, and says in `W_POINT_STATE` how far it is.
+
+Where the board does not do it itself (`OWN_EXPOSURE`), Camera keeps a simple auto-exposure: every third frame it measures the frame's mean over a sparse grid and steps exposure by about 12% towards a quarter of full scale. Each board's backend maps the 0–255 exposure level onto its sensor.
 
 ## Boards
 
-- **QEMU** ([targets/qemu/camera.rs](../../targets/qemu/camera.rs)): a synthetic sensor that paints 640 × 480 RAW8 frames (BGGR) at about 15 per second. They show eight colour bars and a white square that crosses them every four seconds, at a brightness that follows the exposure. Its frame window is guest RAM at `0x78000000`.
+- **QEMU** ([targets/qemu/camera.rs](../../targets/qemu/camera.rs)): a synthetic sensor that paints 640 × 480 RAW8 frames (BGGR) at about 15 per second. They show eight colour bars and a white square that crosses them every four seconds, at a brightness that follows the exposure. A still is the same picture at 1280 × 960. Its frame window is guest RAM at `0x78000000`.
+- **Moto G Play 2024** ([targets/moto-g-play-2024/camera.rs](../../targets/moto-g-play-2024/camera.rs)): the rear S5KJNS (4080 × 3072) and the front OV08F10 (3264 × 2448) stream whole RAW10 frames at 30 per second; previews are RAW8 of half the width and height, stills the whole frames. It sets exposure and focus itself. See the [board guide](../../targets/moto-g-play-2024/README.md#cameras).
 - **Moto G Pure** ([targets/moto-g-pure/camera.rs](../../targets/moto-g-pure/camera.rs)): the rear SK Hynix Hi-1336 delivers 1280 × 720 RAW8 (GBRG) at 30 frames per second, through the CSI1 receiver, SENINF3 and CAMSV1 into physical `0xe0000000`. The [bring-up notes](../../targets/moto-g-pure/camera-bringup.md) describe the path and what the handset showed.
 
 On the handset Camera has no direct access to the PMIC, the shared clocks or the pins:
@@ -48,7 +53,9 @@ These requests bypass the rule that only the app on screen may use the camera. T
 
 ## Not yet done
 
+The Moto G Pure's:
+
 - **The other cameras.** The front 5 MP sensor (SC500CS or Hi-556D) and the 2 MP macro sensor (OV02B1B or GC02M1B) are wired in Motorola's tables but not driven.
-- **Still photos.** The app holds the picture on screen but does not save it; `/data` keeps only small files.
+- **Still photos.** The sensor's full mode is not set up, so `/dev/violet/camera-still` answers `EIO`.
 - **Focus, flash and colour.** The Hi-1336's lens stays at its rest position, there is no flash sequencing (only the developer torch), and colour comes from grey-world white balance and a fixed gamma, without the vendor's lens shading or colour tuning.
 - **Interrupts.** Camera polls CAMSV's status every millisecond while streaming.

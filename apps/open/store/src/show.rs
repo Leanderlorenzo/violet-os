@@ -1155,7 +1155,7 @@ fn begins(app: &Front, c: &mut Canvas, f: &Typography, at: Stands) {
 /// The first pages go out of sight under the line of the time, their head with them, as every page does; and under the bar at the foot, wherever that is, to the glass; what lies under a keyboard is not drawn.
 fn edge(app: &Front, at: Stands) -> edges::Page {
     let keys = app.find.keyboard.up() * on(app.find.open || app.find.keyboard.moving());
-    bar::before(edges::Page::new().head(edges::TIME, at.off), app.bar_top(), app.bar_top() + deep(app), keys)
+    bar::before(edges::Page::new().head(edges::TIME, at.off), app.bar_top() - bar::BESIDE_IT, app.bar_top() + deep(app), keys)
 }
 /// The bar, and what is free under it.
 fn deep(app: &Front) -> f32 {

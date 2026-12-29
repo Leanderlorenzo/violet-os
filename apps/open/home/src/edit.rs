@@ -740,7 +740,7 @@ pub fn on_home(name: &str) -> bool {
         return matches!(
             name,
             "music" | "locomo" | "recorder" | "calculator" | "compass" | "notes" | "faceplate-notes" | "maps" | "arcade"
-                | "health" | "pixels" | "store" | "violet-repos" | "settings" | "missions"
+                | "health" | "pixels" | "store" | "violet-repos" | "settings" | "missions" | "camera"
                 | "violet3d" | "abi64" | "sounds"
         );
     }
@@ -751,6 +751,8 @@ pub fn on_home(name: &str) -> bool {
         // (9 Dec) My Violet, your applications (faceplate os/shell.js CORE)
         "missions" | "music" | "locomo" | "recorder" | "calculator" | "compass" | "notes" | "faceplate-notes" | "arcade"
             | "health" | "store" | "osstore" | "violet-repos" | "settings" | "myviolet"
+             // The phone's camera and the pictures it took (apps/open/camera)
+             | "camera"
             // (9 Dec) Messages is built (bitchat in Studio): its real tile, not the page of one not built
             | "bitchat"
             | "violet3d" | "abi64" | "sounds"

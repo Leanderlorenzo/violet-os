@@ -15,26 +15,34 @@
 //! into some glitches and flashes", and then: "instead of this top edge blur, which seems to run into issues, let's start with a progressive darker or progressive light gradient for the top, like iOS on iPhone does it, and make sure
 //! it doesn't reach in too much". So a row needs no neighbour, no second picture of the page and no copy of one: it is drawn with what scrolls, into the same picture, and can be no picture late. A part is exactly the whole.
 //!
-//! **Its course** (`BACK`) is the iPhone's, read off iOS 27 row by row, and half as long: from the glass to `HEAD_TIME` where only the time stands. What scrolls is sharp now, so behind the time there is more of the ground than on the
-//! iPhone (`GROUND_THERE`), or its letters and the figures of the time would be one tangle. It has no corner at either end and is even nowhere on a page with only the time: over a dark picture that is a grey bar with an end. It is
-//! never a wall either ("too harsh and brutal", of one that hid all of it down to a line).
+//! **What is written goes, the light stays.** That is the iPhone's law, measured row by row (docs/design/os-store/v29.md, "The soft edge under the status bar"): small letters are gone 22 points under the first row that changes, broad
+//! areas keep three quarters of their tone to the glass, and a plain one is not changed at all. It does that by blur; here it is done by tone. What lies near to the ground's tone is a tile, and keeps half of what makes it one
+//! (`KEEPS`); what lies far from it is a letter or a picture, and goes. So there is no darkness that begins somewhere.
+//!
+//! **Its course** (`course`) is one even run, and has been since version 29: "refine the top edge darkness on the home screen, it reaches far in and looks weird with weird lines, clearly not smooth progressive right now, you can see it
+//! starting and then ramping, not one smooth one". It was a table with straight pieces between its sixteen points, so its slope jumped at each of them (its bend was 0.0135 of the ground for a point squared where it is 0.0025 now), and
+//! what lay between two of the 23 steps of a dark tile was rounded away. Now neither its slope nor its bend begins or ends anywhere, and `even` lays it down without a step. It is shorter as well: half of it is gone at 31 points instead
+//! of 37, all but a tenth at 43 instead of 50. The figures of the time read on whatever passes: 5 to 1 at their foot on the worst page there can be. At the head it is never a wall ("too harsh and brutal", of one that hid all of it down to
+//! a line); at the foot nothing is left beside the lower half of what stands there (a tenth of a white picture that stayed was a grey cloud behind the keys in the dark).
 use super::{studio::GROUND, SCALE};
-use crate::{canvas::blend_slice_w, Canvas, Color, Rect};
+use crate::{Canvas, Color, Rect};
+
+pub mod even;
 
 /// Where the line with the time and the charge ends: the head of a page on which nothing else stands there.
 pub const TIME: f32 = 36.0;
 /// From the glass to here (points) the ground gets less, where only the time stands: from there on the page is itself. So far down the edge of such a page reaches.
-const LONG: f32 = 58.0;
+const LONG: f32 = 54.0;
 pub const TIME_LOW: f32 = LONG;
 /// Under a head's keys, wherever they end, the page is itself so far below them, and the way is as long.
 const AFTER: f32 = 13.0;
-/// At the foot the page is itself down to so far before what stands there, and the way is as long.
-pub const BEFORE: f32 = 12.0;
-/// So much of the ground there is at the glass.
-const THERE: f32 = 0.90;
-/// The way back, from there (0) to where the page is itself (1): how much of the page that was missing is there again. The iPhone's, each step a little later (`t` to the power of 1 / 1.13): so two thirds of it are the ground at the foot of
-/// the figures of the time, a third 12 points under them.
-const BACK: [(f32, f32); 16] = [(0.0, 0.0), (0.158, 0.03), (0.235, 0.06), (0.309, 0.1), (0.381, 0.154), (0.451, 0.225), (0.52, 0.317), (0.588, 0.42), (0.654, 0.545), (0.72, 0.675), (0.785, 0.8), (0.85, 0.895), (0.881, 0.935), (0.914, 0.967), (0.961, 0.993), (1.0, 1.0)];
+/// At the foot the page is itself down to so far before what stands there, and the way is as long: it ends 30 under the upper edge of that.
+pub const BEFORE: f32 = 24.0;
+/// So much of the ground there is at the glass, over the head, and so much of its own tone a tile has there yet. (At the foot there is all of the ground.)
+const THERE: f32 = 0.94;
+const KEEPS: f32 = 0.5;
+/// The run stays a little longer where the time is, and is over a little sooner: its way to the power of this.
+const LATER: f32 = 1.3;
 /// It is all there once so much of the page has gone under it.
 const APPEARS: f32 = 16.0;
 /// What ends by itself (`head_ends`) goes through all of it in so many points.
@@ -66,6 +74,16 @@ pub fn head_on(cv: &mut Canvas, bar: f32, off: f32, ground: Color) {
 }
 pub fn foot_on(cv: &mut Canvas, bar: f32, left: f32, ground: Color) {
     Page::new().foot(bar, left).on(ground).over(cv);
+}
+
+/// How much of the ground is left at `t` of the way from where it is whole (0) to where the page is itself (1): a run whose slope and whose bend are nothing at both ends.
+pub fn course(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0).powf(LATER);
+    1.0 - t * t * t * (10.0 - 15.0 * t + 6.0 * t * t)
+}
+/// The ground over the rows from `from` (none) to `to` (all of it, or so much of all as `there` says), and no further: for a view that ends there.
+pub fn between(cv: &mut Canvas, from: f32, to: f32, there: f32) {
+    Page { foot: Some([to, to, there]), gone: Some(to - from), ..Page::default() }.over(cv);
 }
 
 /// How much of an edge there is when so much of the page has gone under it.
@@ -116,24 +134,24 @@ impl Page {
     fn bands(&self, w: usize, h: usize) -> [Option<Band>; 2] {
         let high = h as f32 / SCALE;
         // `whole`: there is as much of the ground there as there is at all; `clear`: none; `glass`: where the page ends
-        let band = |whole: f32, clear: f32, glass: f32, there: f32| {
+        let band = |whole: f32, clear: f32, glass: f32, there: f32, tiles: f32| {
             let (a, b) = (clear.min(glass).max(0.0), clear.max(glass).min(high));
-            (there > 0.0 && b > a).then(|| Band { whole: whole * SCALE, clear: clear * SCALE, there, on: Rect::new(0, (a * SCALE).floor() as i32, w as i32, (b * SCALE).ceil() as i32) })
+            (there > 0.0 && b > a).then(|| Band { whole: whole * SCALE, clear: clear * SCALE, there, tiles: tiles * there, on: Rect::new(0, (a * SCALE).floor() as i32, w as i32, (b * SCALE).ceil() as i32) })
         };
         let head = self.head.and_then(|[bar, there]| {
             if self.ends {
                 // (where it ends by itself nothing at all is left)
-                return band(bar, bar + ENDS, bar, there);
+                return band(bar, bar + ENDS, bar, there, 1.0);
             }
             let clear = LONG.max(bar + AFTER);
-            band(clear - LONG, clear, 0.0, there * THERE)
+            band(clear - LONG, clear, 0.0, there * THERE, (1.0 - KEEPS) / THERE)
         });
         let foot = self.foot.and_then(|[bar, low, there]| {
             if let Some(long) = self.gone {
-                return band(bar, bar - long, low.min(high), there);
+                return band(bar, bar - long, low.min(high), there, 1.0);
             }
             let clear = bar - BEFORE;
-            band(clear + LONG, clear, low.min(high), there * THERE)
+            band(clear + LONG, clear, low.min(high), there, 1.0)
         });
         [head, foot]
     }
@@ -158,7 +176,8 @@ impl Page {
             }
             for y in part.y0..part.y1 {
                 let at = y as usize * cv.w;
-                blend_slice_w(&mut cv.px[at + part.x0 as usize..at + part.x1 as usize], ground, band.ground(y));
+                let [all, tiles] = band.ground(y);
+                even::lay_soft(&mut cv.px[at + part.x0 as usize..at + part.x1 as usize], ground, all, tiles, (part.x0 as usize, y as usize));
             }
         }
     }
@@ -182,27 +201,19 @@ impl Soft {
     }
 }
 
-/// One edge: from where to where the ground gets less (device pixels), how much of it there is at the most, and what it lies on.
+/// One edge: from where to where the ground gets less (device pixels), how much of it there is at the most, over all and over a tile, and what it lies on.
 struct Band {
     whole: f32,
     clear: f32,
     there: f32,
+    tiles: f32,
     on: Rect,
 }
 impl Band {
-    /// How much of row `y` is the ground (256ths).
-    fn ground(&self, y: i32) -> u32 {
+    /// How much of row `y` is the ground, of all that passes there and of a tile (of `even::ALL`).
+    fn ground(&self, y: i32) -> [u32; 2] {
         let t = (y as f32 + 0.5 - self.whole) / (self.clear - self.whole);
-        let k = BACK.partition_point(|p| p.0 <= t);
-        let back = match (k, BACK.get(k)) {
-            (0, _) => 0.0,
-            (_, None) => 1.0,
-            (_, Some(b)) => {
-                let a = BACK[k - 1];
-                a.1 + (b.1 - a.1) * (t - a.0) / (b.0 - a.0)
-            }
-        };
-        ((1.0 - back) * self.there * 256.0).round() as u32
+        [self.there, self.tiles].map(|there| (course(t) * there * even::ALL as f32).round() as u32)
     }
 }
 

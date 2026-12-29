@@ -4,6 +4,7 @@ use edge::Stands;
 use violet::top::{Say, Step, What, With};
 
 mod canvas;
+mod glaze;
 mod talk;
 
 /// The middle of a bar's row, under the camera; and of the volume's slider.
@@ -397,7 +398,7 @@ fn a_shade_that_is_tried_is_seen_once() {
 }
 
 /// The pictures the OS Store shows of what comes with the phone in two forms (tools/osstore_pictures.py): TOPEDGE_STORE=DIR takes Home from
-/// DIR/rough.ppm (HOME_ICONS=DIR cargo test -p home home_with_each_icon_set) and writes hill, slim, wave, side, thumb, below, plainbutton, litbutton, called, stays, volside and volcard beside it.
+/// DIR/rough.ppm (HOME_ICONS=DIR cargo test -p home home_with_each_icon_set) and writes hill, slim, wave, side, thumb, below, roundbutton, litbutton, called, stays, volside and volcard beside it.
 #[test]
 fn what_the_os_store_shows_of_it() {
     let Ok(dir) = std::env::var("TOPEDGE_STORE") else { return };
@@ -414,6 +415,15 @@ fn what_the_os_store_shows_of_it() {
         let mut out = b"P6 720 1600 255\n".to_vec();
         out.extend(raw.chunks_exact(4).flat_map(|c| [c[0], c[1], c[2]]));
         std::fs::write(format!("{dir}/{name}.ppm"), out).unwrap();
+    };
+    // (Home in front, on a phone nobody has changed anything on: her button stands at its foot)
+    let stands = || {
+        let mut p = Phone::new();
+        p.e.wears(fp::look());
+        p.news("front /apps/home");
+        p.news("foot 1");
+        p.run(1.0);
+        p
     };
     // (and with the page behind it out of focus: `fp.behind` = focus)
     for (name, slim, wave) in [("hill", false, false), ("slim", true, false), ("wave", false, true), ("focus", false, false)] {
@@ -454,7 +464,7 @@ fn what_the_os_store_shows_of_it() {
     // she sits at the thumb, in each thing her button can be (`fp.button`): on a Home with four apps on it, where she is alone in the lower half, or in a list one would not tell one from another
     let mut few = home.clone();
     few[772 * 720..].fill(ground);
-    for (name, lit) in [("plainbutton", "plain"), ("litbutton", "lit"), ("brimbutton", "brim"), ("turnbutton", "turn"), ("acrossbutton", "across"), ("daybutton", "day"), ("dropbutton", "drop"), ("barebutton", "bare"), ("tilebutton", "tile"), ("holebutton", "hole")] {
+    for (name, lit) in [("roundbutton", "round"), ("litbutton", "lit"), ("brimbutton", "brim"), ("turnbutton", "turn"), ("acrossbutton", "across"), ("daybutton", "day"), ("dropbutton", "drop"), ("barebutton", "bare"), ("tilebutton", "tile"), ("holebutton", "hole")] {
         let mut p = Phone::new();
         p.e.at_thumb = true;
         p.e.thumb.lights(crate::lit::of(lit), page_of(false));
@@ -463,9 +473,19 @@ fn what_the_os_store_shows_of_it() {
         p.run(4.0);
         save(name, &p, &few);
     }
+    // (of glass it is seen by what lies behind it: on all of Home, where the tiles run in under it)
+    for (name, look) in [("glassbutton", "glass"), ("mistbutton", "mist")] {
+        glaze::begins(look, false, &home).whole.unwrap().part(&dir, name, Rect::new(0, 0, 720, 1600));
+    }
+    // (the button as the phone has it stands on every other picture of Home as well. That tool lays it there: here it is over white and over black, so that it knows how much of it is there)
+    for (name, tone) in [("foot-white", 0xFFFF_FFFF), ("foot-black", 0xFF00_0000)] {
+        let mut p = stands();
+        p.run(4.0);
+        save(name, &p, &vec![tone; home.len()]);
+    }
     // the volume beside its keys, as the phone has it, and in a card (`fp.volume` = card)
     for (name, card) in [("volside", false), ("volcard", true)] {
-        let mut p = Phone::new();
+        let mut p = stands();
         p.e.loud_card = card;
         p.news("volume 9 15 key");
         p.run(1.0);
@@ -474,15 +494,14 @@ fn what_the_os_store_shows_of_it() {
     // she listens, her ring before her word (`fp.herword`)
     fp::look::put_on("herword", "ring");
     {
-        let mut p = Phone::new();
-        p.news("front /apps/home");
+        let mut p = stands();
         p.say("agent", Say::word("Listening", With::Voice).opens("/apps/agent"));
         p.run(2.6);
         save("ringfirst", &p, &p.behind(&home));
     }
     fp::look::put_on("herword", "word");
     // Violet from the side is Display's (droplet.rs): the same line, beside the key she comes out of, with her word at the top; and her drop there while she listens, or nothing
-    let mut p = Phone::new();
+    let mut p = stands();
     p.say("agent", Say::word("Listening", With::Voice).opens("/apps/agent"));
     p.run(1.4);
     // `deep`: how far in the black is at a row (points)
@@ -1682,7 +1701,7 @@ fn what_goes_on_comes_large_and_stays_small_until_it_ends() {
     p.e.news("say night");
     p.run(2.0);
     assert!(p.key().is_empty() && p.e.resting(), "{}", p.said);
-    assert_eq!(p.said, "top at 0 256 0 0 0 0 0 0 0 0 0 1600 0 0 0 0 0");
+    assert_eq!(p.said, "top at 0 256 0 0 0 0 0 0 0 0 0 1600 0 0 0 0 0 0 0 0 0 0 0 0 0");
 }
 
 #[test]
@@ -5636,7 +5655,7 @@ fn page_of(night: bool) -> crate::lit::Page {
 fn the_button_can_be_something_else_and_opens_as_ever() {
     use crate::lit::{of, Is, LOOKS};
     let _look = worn();
-    assert!(of("glow").is_none() && of("nothing").is_none(), "Soft light is gone: whoever wears it has the plain button");
+    assert!(of("glow").is_none() && of("nothing").is_none(), "Soft light is gone");
     let begins = |name: &str, night: bool| {
         let mut p = Phone::new();
         p.e.at_thumb = true;
@@ -5647,7 +5666,8 @@ fn the_button_can_be_something_else_and_opens_as_ever() {
         p
     };
     let film = std::env::var("BUTTON_FILM").ok();
-    for (name, look) in LOOKS.into_iter().filter(|l| l.1.is != Is::Round) {
+    // (what is of glass has tests of its own: tests/glaze.rs)
+    for (name, look) in LOOKS.into_iter().filter(|l| l.1.is != Is::Round && crate::glaze::kind(l.1.is).is_none()) {
         let mut sheet: Vec<u8> = Vec::new();
         for night in [false, true] {
             let home: Vec<u8> = film.as_ref().map(|d| std::fs::read(format!("{d}/home-{}.pgm", if night { "dark" } else { "light" })).unwrap()).map_or(vec![if night { 0x2D } else { 0xF0 }; 720 * 520], |f| f[f.len() - 720 * 520..].to_vec());
@@ -5836,8 +5856,9 @@ fn look_of(name: &str) -> &'static crate::lit::Look {
     crate::lit::of(name).unwrap()
 }
 
-/// (Seen on a fresh phone, 28 December: "A drop" was tried, and nothing of it was to be seen until "At your thumb" was there as well.) Whoever tries or puts on what her button is has the button, on Home, and with it all it does; taken off again, or gone back
-/// from, it is gone if it was not there before, and else it is what it was. It goes into the glass as what it is, and the other comes out of it: in no picture it is anything between.
+/// A drop is the phone's own (the owner, 29 December: "new default"): so it stands at the foot of Home on a phone nobody has changed anything on. Whoever tries or puts on another look of her button has that one there; taken off again, or gone back from,
+/// it is the drop again. It goes into the glass as what it is, and the other comes out of it: in no picture it is anything between. Where nothing of her sits on Home ("From below", or a key for her there that was chosen in Settings) a look of her button
+/// brings her there, and takes her with it again. (Seen on a fresh phone, 28 December: "A drop" was tried, and there was nothing to be seen.)
 #[test]
 fn whoever_chooses_what_her_button_is_has_the_button() {
     let _look = worn();
@@ -5846,6 +5867,8 @@ fn whoever_chooses_what_her_button_is_has_the_button() {
     let all_of = |p: &Phone| p.out[1080 * 720..].iter().map(|c| c >> 24).collect::<Vec<_>>();
     let foot = |p: &Phone| {
         let v = all_of(p);
+        // (of glass there is as much of it as there is light on it, which goes round: only whether there is any)
+        if p.e.thumb.figure().is_some() { return v.iter().map(|c| u32::from(*c > 0)).collect() }
         let near = |i: usize| ((i % 720) as f32 - 359.5).hypot((i / 720) as f32 + 1080.0 - 1523.5) < 58.0;
         let round = v[(1524 - 1080) * 720 + 360] == 255;
         let dust = (0..v.len()).filter(|i| near(*i) && v[*i] > 100).count();
@@ -5864,12 +5887,17 @@ fn whoever_chooses_what_her_button_is_has_the_button() {
         home(&mut p);
         p
     };
-    let fresh = begins(&[]);
-    assert!(!fresh.e.thumb.is() && foot(&fresh).iter().all(|c| *c == 0), "a phone as it comes has nothing there");
-    let plain = foot(&begins(&[("violet", "thumb")]));
-    for (name, look) in crate::lit::LOOKS {
-        let there = foot(&begins(&[("violet", "thumb"), ("button", name)]));
-        // ---- tried in the store, on a phone as it comes, one is led to Home: there it is, as with her at the thumb
+    let own = begins(&[]);
+    assert!(own.e.thumb.sits(), "she stands there as the phone comes");
+    let own = foot(&own);
+    let none = |p: &Phone| !p.e.thumb.is() && foot(p).iter().all(|c| *c == 0);
+    let nothing_there = [("violet", "below"), ("agentKey", "capsule"), ("agentKey", "bar")];
+    assert!(nothing_there.iter().all(|w| none(&begins(&[*w]))), "a finger pulls her up there, or a key of Home's is in her place");
+    assert!(!fp::look::Settings::default().violet_stands(), "nor in the look the phone had before Studio");
+    let names = || fp::look::OPTIONS.iter().find(|o| o.0 == "button").unwrap().1[1..].iter().copied();
+    for name in names() {
+        let is = crate::lit::of(name).map_or(crate::lit::Is::Round, |l| l.is);
+        // ---- tried in the store one is led to Home: there it is
         let mut p = begins(&[]);
         p.news("front /apps/osstore");
         p.run(0.5);
@@ -5877,7 +5905,8 @@ fn whoever_chooses_what_her_button_is_has_the_button() {
         p.run(0.5);
         assert!(!p.e.thumb.is(), "{name}: in the store there is none");
         home(&mut p);
-        assert!(p.e.thumb.sits() && foot(&p) == there, "{name}: it stands there");
+        let there = foot(&p);
+        assert!(p.e.thumb.sits() && there != own && there == foot(&begins(&[("violet", "thumb"), ("button", name)])), "{name}: it stands there");
         // ---- kept, it is the button: touched she opens, and she goes back into it
         p.event(TOUCH_DOWN, 180.0, 762.0, 0);
         p.run(0.8);
@@ -5886,25 +5915,8 @@ fn whoever_chooses_what_her_button_is_has_the_button() {
         p.tap(180.0, 300.0);
         p.run(2.0);
         assert!(!p.e.thumb.on() && foot(&p) == there, "{name}: and it is there again");
-        // ---- gone back from while one looks at it: it sinks as what it is
-        wears(&mut p, &[]);
-        let mut pictures = 0;
-        for _ in 0..90 {
-            p.frame();
-            if !p.e.thumb.is() { break }
-            pictures += 1;
-            if look.is == crate::lit::Is::Tile {
-                // (near its lower corner, where nothing of her dust is)
-                let c = tone(&p, 164.0, 779.0);
-                assert!(c >> 24 < 255 || c & 255 > 0xE0, "{name}, picture {pictures}: it is black before it has gone, {c:08x}");
-            }
-        }
-        assert!((6..60).contains(&pictures), "{name}: gone after {pictures} pictures");
-        p.run(1.0);
-        assert!(p.e.resting() && !p.e.busy() && foot(&p).iter().all(|c| *c == 0), "{name}: nothing is left of it, and nothing goes on");
-        // ---- where she is at the thumb anyway it is the plain one that comes then, and the other way round
-        let mut p = begins(&[("violet", "thumb")]);
-        for (all, is) in [(vec![("violet", "thumb"), ("button", name)], &there), (vec![("violet", "thumb")], &plain)] {
+        // ---- gone back from while one looks at it the drop comes, and the other way round
+        for (all, is) in [(vec![], &own), (vec![("button", name)], &there)] {
             wears(&mut p, &all);
             // (so many pictures the foot of the glass is empty between the two: it is never exchanged on it, and nobody waits for the other)
             let mut empty = 0;
@@ -5913,6 +5925,26 @@ fn whoever_chooses_what_her_button_is_has_the_button() {
                 empty += usize::from(all_of(&p).iter().all(|c| *c < 8));
             }
             assert!((1..=12).contains(&empty) && p.e.thumb.sits() && foot(&p) == *is && p.e.resting(), "{name}: the one goes, the other comes: {empty} empty");
+        }
+        // ---- where nothing of her sits it comes with the look and goes with it, as what it is
+        for with in nothing_there {
+            let mut p = begins(&[with, ("button", name)]);
+            assert!(p.e.thumb.sits() && foot(&p) == there, "{name}, {with:?}");
+            wears(&mut p, &[with]);
+            let mut pictures = 0;
+            for _ in 0..90 {
+                p.frame();
+                if !p.e.thumb.is() { break }
+                pictures += 1;
+                if is == crate::lit::Is::Tile {
+                    // (near its lower corner, where nothing of her dust is)
+                    let c = tone(&p, 164.0, 779.0);
+                    assert!(c >> 24 < 255 || c & 255 > 0xE0, "{name}, picture {pictures}: it is black before it has gone, {c:08x}");
+                }
+            }
+            assert!((6..60).contains(&pictures), "{name}: gone after {pictures} pictures");
+            p.run(1.0);
+            assert!(p.e.resting() && !p.e.busy() && none(&p), "{name}: nothing is left of it, and nothing goes on");
         }
     }
     // ---- "From below": nothing sits there, and a finger pulls her up anywhere. With a button of one's own it is that the finger finds, and beside it the glass is Home's
@@ -5988,7 +6020,7 @@ fn every_way_her_light_goes_stays_in_the_button() {
         p.run(3.0);
         p
     };
-    assert_eq!(violet::faceplate::look::OPTIONS.iter().find(|o| o.0 == "button").unwrap().1[1..], crate::lit::LOOKS.map(|l| l.0), "each can be put on, and there is none that nobody can have");
+    assert_eq!(violet::faceplate::look::OPTIONS.iter().find(|o| o.0 == "button").unwrap().1.iter().copied().filter(|n| *n != "round").collect::<Vec<_>>(), crate::lit::LOOKS.map(|l| l.0), "each can be put on, and there is none that nobody can have");
     let foot = 1440 * 720..1600 * 720;
     let far = |i: usize| ((i % 720) as f32 - 359.5).hypot((i / 720 + 1440) as f32 - 1523.5) / 2.0;
     let mut shots: Vec<Vec<u8>> = Vec::new();

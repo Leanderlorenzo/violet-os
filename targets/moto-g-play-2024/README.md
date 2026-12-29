@@ -1,6 +1,6 @@
 # Moto G Play 2024
 
-VioletOS officially supports the unlocked Motorola XT2413-2 (`fogona`, RETUS). Dedicated installs boot AArch64 seL4 directly from slot A (or run VioletOS across both slots A and B once slot B’s bootloader firmware is populated) with no stock Android; optional bring-up dual-boot keeps stock Android on slot A and boots VioletOS from slot B. The display uses the bootloader’s 720 × 1600 scanout, Touch drives the Chipone ICNL9916C over QUP SPI, and Power reads the PM6125 power button and RT9426A fuel gauge. The daily Audio service drives the two physical speakers and reads the volume rocker. Camera uses a RAM fixture.
+VioletOS officially supports the unlocked Motorola XT2413-2 (`fogona`, RETUS). Dedicated installs boot AArch64 seL4 directly from slot A (or run VioletOS across both slots A and B once slot B’s bootloader firmware is populated) with no stock Android; optional bring-up dual-boot keeps stock Android on slot A and boots VioletOS from slot B. The display uses the bootloader’s 720 × 1600 scanout, Touch drives the Chipone ICNL9916C over QUP SPI, and Power reads the PM6125 power button and RT9426A fuel gauge. The daily Audio service drives the two physical speakers and reads the volume rocker. Camera drives the rear and the front image sensor ([Cameras](#cameras)).
 
 The image includes AArch64 CPython 3.12 at `/bin/python3`, its compact
 standard library, and the Violet Python UI module. Install the host build
@@ -68,7 +68,9 @@ The two speaker files come from the factory `vendor_a` partition. `extract_speak
 
 Use the shared board builder for every ordinary handset build, including linked checkouts. Old per-checkout shell recipes are for reference only.
 
-The default requires fingerprint unlock, Vulkan graphics and cellular IPA firmware. Under `build/moto-fogona` in this checkout or the primary checkout, supply `radio-assets/radio.raw` (or a prepared `fp-ta/fpctzapp.fpta` in the output directory), `ipa-firmware.tar`, `gpu-firmware/a630_sqe.fw` and `gpu-zap/a610_zap.{mdt,b02}`. The fingerprint extractor needs `dissect.extfs`. The four pinned Vulkan files live under `build/vulkan-template/neon.fixed`, `build/vulkan-multi/{prism-bounce,moon-lander-vk}/game.fixed` and `build/vulkan-sunset/sunset-prism/game.fixed`. The builder checks the local build directory before the primary checkout and verifies the file hashes.
+The default requires fingerprint unlock, Vulkan graphics and cellular IPA firmware. Under `build/moto-fogona` in this checkout or the primary checkout, supply `radio-assets/radio.raw` (or a prepared `fp-ta/fpctzapp.fpta` in the output directory), `ipa-firmware.tar`, `gpu-firmware/a630_sqe.fw` and `gpu-zap/a610_zap.{mdt,b02}`. The fingerprint extractor needs `dissect.extfs`.
+
+The four [Vulkan game fixtures](vulkan/) are included in Git. The builder verifies their SHA-256 hashes and embeds those exact bytes. Generated files in `build/` do not override them. GPU firmware still comes from the device firmware cache.
 
 For a development test without these requirements, use `python3 targets/moto-g-play-2024/build.py --lightweight`. Releases reject this option.
 
@@ -918,6 +920,81 @@ which must stay well below 30,000.
 
 The 30 s bite, the loader’s times and the return to the other slot have not
 been tried on a handset yet; a 12 s bite has.
+
+## Cameras
+
+What the phone has, from its own software: the device tree in `dtbo.img`, and the sensor modules, sensor libraries and tuning in `vendor_a` (`lib64/camera`).
+
+| | Rear | Front |
+| --- | --- | --- |
+| Sensor | Samsung S5KJNS, ID `0x38ee` (`mot_fogona_s5kjns_qtech`; a second module, `qtech_2nd`, has the same register tables) | OmniVision OV08F10, ID `0x0846` (`mot_ov08f_tsp`); stock also lists a Samsung S5K4H7 (`mot_fogona_s5k4h7_sunny`), which is not driven |
+| Largest stock mode, used here | 4080 × 3072 RAW10, 30.02 frames per second, four lanes, GBRG | 3264 × 2448 RAW10, 30.10 frames per second, two lanes, BGGR |
+| Stock's other modes | 4080 × 2296 at 30; 2040 × 1148 at 120; 2040 × 1532 at 30 | 3264 × 1836 at 30 |
+| I2C | CCI0 master 0 (GPIO 22, 23), address `0x56` | CCI0 master 1 (GPIO 29, 30), address `0x10` |
+| Receiver | CSIPHY0 → TFE_CSID0 → TFE0 RDI0 | CSIPHY2 → the same |
+| Clock and reset | MCLK0 (GPIO 20, 24 MHz), GPIO 18 | MCLK1 (GPIO 21, 24 MHz), GPIO 19 |
+| Supplies | IOVDD 1.8 V (GPIO 25), AVDD 2.8 V (GPIO 36), DVDD 1.05 V (GPIO 65) | IOVDD (GPIO 25), AVDD 2.8 V (GPIO 68), DVDD 1.2 V (PM6125 GPIO1, through Power) |
+| Lens | GT9764BA (`0x0c`), AFVDD 2.8 V (GPIO 26); 4.26 mm, f/1.8 | fixed; 2.79 mm, f/2.0 |
+
+**Why not 50 megapixels.** The rear sensor's array is about 8160 × 6144 pixels under a filter that colours them in fours, and the phone is sold as 50 MP. But neither of stock's two modules for it has a mode that reads them singly: the largest reads each four as one (`0x0900` = `0x0122`), 12.5 megapixels, and the module describes the sensor as 4080 × 3072 pixels of 1.28 µm. The registers for the single-pixel mode are not in Motorola's software, so they are not used here.
+
+[extract_camera.py](extract_camera.py) makes the register tables ([s5kjns_tables.rs](s5kjns_tables.rs), [ov08f_tables.rs](ov08f_tables.rs)) and the colour tuning ([tuning.rs](../../apps/lib/violet/src/photo/tuning.rs)) from the vendor files that `extract_speaker.py` unpacks into the shared cache; `--check` compares them with the repository.
+
+**The path of a frame.** The sensor always streams its whole frame ([camera.rs](camera.rs)). TFE0 writes it to one of three 16 MiB buffers at physical `0xb0000000`; the loader's SMMU table gives stream `0x400` those 48 MiB and nothing else ([speaker_dma.rs](loader/speaker_dma.rs) `fogona_camera_map`). Camera maps them read-only, makes a preview of half the width and height, and measures exposure and focus on the way. Two buffers take turns. The third is for a still: TFE0 writes the next frame that suits there and then leaves it until it is released. The Open Runtime can read that buffer and no other ([fogona_supervisor.h](fogona_supervisor.h) `fogona_camera_raw`). TFE0 takes a buffer's address when a frame begins, so Camera names each one while the frame before it is being written ([camera_frame.rs](camera_frame.rs) `Ring`, `naming`); held up too long, it loses a preview and never mixes two.
+
+**Exposure and focus** ([camera_frame.rs](camera_frame.rs)). Green's mean is held at 18% above black, lower when much of the picture is clipped. Past 1/120 s the shutter keeps to multiples of it. The shutter goes up to a frame's length, then the gain to 8×, then the shutter to two frames' length, then the gain to stock's limit (64× rear, 15.5× front). Focus is by contrast: a sweep of the lens, a finer one, then still until the picture changes. Either ends as soon as it is past the sharpest place. A place somebody touches (`camera look X Y`) counts instead of the middle, and can be made lighter or darker (`camera lighter N`), until the picture has become another one. A still waits for both to settle, two seconds at most.
+
+**Pictures** are made in the app ([violet::photo](../../apps/lib/violet/src/photo/mod.rs)): stock's lens shading, white-balance points, colour matrices and tone curves; dead pixels, noise and demosaicing in software; a JPEG of quality 93 with EXIF, in `/data/camera`, and one as large as the glass in `/data/camera/views`. The phone's own ISP (TFE0's pixel path and OPE) is not used. Nearer than once a picture is the middle of the frame: 3 megapixels at twice, one lens has no more. The acceleration sensor says how the phone is held, and the picture's EXIF how it is to be turned. What the glass showed is on the disk about a tenth of a second after the shutter, before the frame is developed, and stands for the picture if the app ends meanwhile. There is no flash: nothing here drives the LED, so the app shows none.
+
+**Status over USB.** With [USB access](#usb-access) on, `fogona-host log` shows a line whenever the camera's state changes (`camera: state=... err=...`), one for each still (`camera: still N ready 4080x3072 ... shutter gain lens previews lost csid rx`) and the app's own (`camera: IMG_... developed by ... stored by ...`). The errors: 1 the camera block's power, 2 its PLL, 5 the sensor's clock, 3, 4 and 10–18 a clock ([camera.rs](camera.rs) `CLOCKS`), 6 the I2C controller, `0x1IIII` and `0x2IIII` a rear or front sensor that answered `IIII` instead of its ID, 7 and 8 a register table, 9 the stream.
+
+**Tests.** `test_camera.rs` (in `make test-unit`) runs the shipped service and backend on a simulated phone that refuses unmapped registers, unpowered sensors and unclocked blocks, and shows a frame written over while it is read. `cargo test -p violet photo` takes known scenes backwards through the sensor's model and develops them; `cargo test -p camera` covers the app. To see the app on a Mac, make its input from any picture with `raw_from_jpeg` ([apps/open/camera/examples](../../apps/open/camera/examples/raw_from_jpeg.rs)).
+
+**What it switches, and what is new since a handset ran it.** An earlier driver showed both sensors' previews on the handset (November 30, 2026; since December 9 Power switches the front sensor's DVDD), with the rear one in its 2040 × 1148 mode. Every supply, clock, rate and receiver register below is that driver's, in its order; no supply, clock or register was added. What stock itself uses is known from its software where the last column says so.
+
+| What | Where | Value, and where it comes from |
+| --- | --- | --- |
+| Supplies | GPIO 25, 65, 36, 26 (rear), 25, 68 (front), PM6125 GPIO1 by Power | On or off only: each enables a fixed regulator of the stock device tree. No voltage is set anywhere. Order and waits are the sensor module's |
+| Block power | GDSC `0x01458004` | On before the first register of the block, off with the camera, so each start is from reset. Unchanged |
+| GPLL9 | `0x01409000` | `L` 0x4b and its control words, only if it is not locked already. Unchanged |
+| Sensor clock | MCLK0 or MCLK1, 24 MHz | The rate the sensor modules ask for. Unchanged |
+| Bus and block clocks | AHB 80, AXI 150, CCI 37.5, CPHY RX, TFE0, CSID0 and PHY timer 300 MHz | Unchanged, and no supply is raised for them. They ran the small mode; the full one brings 5.4 times its pixels, 650 MB/s while a frame comes in. If they are not enough, frames are cut or lost, and nothing else |
+| I2C | 400 kHz; 1 MHz for the rear sensor's tables | Stock's `FAST` and `FAST_PLUS` timings |
+| Lens | GT9764BA: reset, active, ringing control, 0x62, 0x01, then a place from 0 to 1023 | Motorola's own start-up; a sweep stays between 80 and 800 |
+| **New:** register tables | rear stock mode 0, front stock mode 0 | Made from the vendor files by `extract_camera.py`, which refuses any other file; `--check` found them unchanged on December 29, 2026 |
+| **New:** where frames go | physical `0xb0000000` to `0xb2ffffff`, one stream (SID `0x400`), read and write, never executable | Plain memory no other part maps (`python3 -m tools.cap_verify`: 245 regions, all apart); a write anywhere else faults in the SMMU |
+
+The camera cannot do lasting harm in software: nothing here writes the sensors' or the lens's one-time memory, a regulator's voltage or flash storage, and everything goes off with the app, the screen or a lock. What the full mode does cost is warmth and charge: 12.5 megapixels at 30 frames per second is about 470 MB/s into memory for as long as the live picture is seen.
+
+### First look on a handset
+
+Start the image from memory (`fastboot boot`), USB access on, `fogona-host log` running. No firmware is needed that the image does not have already: tables and tuning are compiled in.
+
+If no USB comes up at all, look at the glass: the bootloader's picture means the loader did not get past the modem and audio firmware, a violet stripe at the top that it did, bars below the stripe that the supervisor runs, and figures there that it stopped (line, error, caller). To tell which part of the camera's start it is, build once with `VIOLET_CAMERA_WITHOUT=map` (the loader makes no table for stream `0x400`) and once with `=memory` (the supervisor maps no raw frames), and do not open Camera in either.
+
+1. **Home.** The Camera's tile stands after Settings, or at the end of a Home that was arranged. The loader's log has `camera: SMMU SID 0x400 map` and a 1. *A 0: do not open it, frames would have nowhere to go.*
+2. **Open it.** The white point beside the camera comes on; the picture comes out of the black within a second. Log: `camera: state=2 err=0x0 sensor=0x38ee`. A dark picture that gets lighter in half a second is right. *`The camera did not start`: the error is in the same line (below); touch the picture to try again.*
+3. **Hold it still on something with print, then on a lamp, then at the window.** Colours, light, no bands under lamps, no torn or swapped lines, up is up. Text gets sharp by itself in about a second.
+4. **Touch something near at the edge, then something far.** The ring gets thicker when it is sharp (a tick is felt). Pull up and down with the ring there: lighter, darker.
+5. **Take three pictures quickly,** one with a volume key (the volume must not change). Each goes into the corner at once. Log per picture, one from the runtime (`camera: still N ready 4080x3072 …`) and, two to four seconds later, one from the app: `camera: IMG_… 4080x3072 near 1.0, … bytes, shutter … us, gain …/256, light … K, turned 0 (accel …); taken in …, safe after …, developed after …, stored after …`. *`lost=` in the runtime's line may grow by one or two at the start; if it grows all the time, frames come faster than Camera reads them.*
+6. **Touch the corner.** The picture grows to its place and is sharp there; pinch into it; swipe to the others; throw one away and take it back within seven seconds; the four squares show all.
+7. **Hold the phone sideways,** left hand down, then right hand down, one picture each: both must stand upright on their page. `turned` in the log says 1 or 3. *The wrong way round: the sensor's axis is the other one, `violet::camera::sideways`.*
+8. **The other camera.** The picture goes out of focus and comes back as the other's, within about half a second. Log: `camera: front DVDD ready …`, then `state=2 … sensor=0x846`. It is a mirror; the picture taken with it is not.
+9. **Leave with the picture still being developed** (swipe home right after the shutter), open again: it is there. Then press the shutter and hold Power to restart: after the start `camera: 1 pictures were not developed, and are kept as they were seen`.
+10. **Leave it on for three minutes.** `camera: live … s, first after …, … a second, … ms each` (written as the live picture ends) says how it ran: 25 to 30 a second and under 15 ms each are good. Feel the back of the phone.
+
+| Log | Means |
+| --- | --- |
+| `err=0x1`, `0x2` | the block's power or GPLL9 did not come: nothing was switched on after that |
+| `err=0x5`, `0x3`, `0x4`, `0xa` to `0x12` | a clock's gate did not open ([camera.rs](camera.rs) `CLOCKS`) |
+| `err=0x6` | the I2C controller did not reset |
+| `err=0x10000`, `0x20000` | the rear or front sensor said nothing: supply, reset or clock |
+| `err=0x1IIII`, `0x2IIII` | another sensor answered, with ID `IIII` (a second source of the part) |
+| `err=0x7`, `0x8`, `0x9` | a register table or the stream was not taken |
+| `state=2 … aux=0x0` | the sensor streams, and no packet came in with any settle count (`aux=0x180000` is right: 24) |
+| `camera: the helper failed` | the picture was developed in the app itself, slower; nothing is lost |
+
+Not yet run on a handset: the 4080 × 3072 mode, stills, the app, touch to focus, and the exposure and focus rules above. The first image that had them was started from memory once, on December 29, 2026: no USB came up for more than two minutes. The cause is not known. The same kernel and supervisor go through the whole wiring in QEMU, with memory in place of every register and without the loader.
 
 ## Physical volume buttons
 

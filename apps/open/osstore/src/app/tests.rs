@@ -644,8 +644,8 @@ fn the_first_page_is_full_of_phones() {
     let phones: Vec<_> = page.put.iter().filter_map(|q| if let El::Phone { first, second, .. } = &q.el { Some((first.as_str(), second.as_str(), q.x, q.y)) } else { None }).collect();
     // (28 December: "in the New section add not just the four but let's add all that we have there")
     assert_eq!(phones.iter().map(|p| p.0).collect::<Vec<_>>(), ships::items().iter().map(|i| i.name.as_str()).collect::<Vec<_>>());
-    assert_eq!(phones.iter().map(|p| p.0).skip_while(|n| *n != "Smoke").take(3).collect::<Vec<_>>(), ["Smoke", "Hill", "Slim"]);
-    assert!(phones.iter().all(|p| p.1 == if p.0 == "Hill" { "On your phone" } else { "@Leanderlorenzo" }), "{phones:?}");
+    assert_eq!(phones.iter().map(|p| p.0).skip_while(|n| *n != "Smoke").take(3).collect::<Vec<_>>(), ["Smoke", "A drop", "Hill"]);
+    assert!(phones.iter().all(|p| p.1 == if ["A drop", "Hill"].contains(&p.0) { "On your phone" } else { "@Leanderlorenzo" }), "{phones:?}");
     assert!(phones[0].3 == phones[1].3 && phones[2].3 == phones[3].3 && phones[2].3 > phones[0].3 && phones[0].2 < phones[1].2, "two in a row: {phones:?}");
     assert!(!page.put.iter().any(|q| matches!(q.el, El::Row { .. })), "and nothing has to be said before them");
     // Time Machine is a key at the foot of the glass, wherever the page is
@@ -902,7 +902,7 @@ fn the_head_goes_with_the_page_and_never_comes_down_over_it() {
         let first = s.whole();
         let low = fp::px(fp::edges::TIME_LOW) as usize;
         // (what stands at the foot is not the page's)
-        let foot = fp::px(bar::TOP - fp::edges::BEFORE) as usize;
+        let foot = fp::px(bar::TOP - bar::CLEAR_OF_IT) as usize;
         let mut frame = |s: &mut Stage, touch: Option<(u16, f32)>| -> f32 {
             s.t += std::time::Duration::from_micros(16_667);
             violet::frame::stands_at(Some(s.t));

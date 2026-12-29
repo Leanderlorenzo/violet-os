@@ -1,5 +1,5 @@
 //! **Her own light on the black she sits in** (972 of the canvas; the owner, 28 December: "the ring is good, but the black circle it sits on ... just adding some drop shadow is not the way. I don't really want it to wobble either, but the button
-//! feels a bit 2D flat"; and that evening: "the agent button with its glow is good, still give me some more variants of that"). In the OS Store as "Her own light" and five more (`fp.button`, 1019 to 1029); as the phone comes the black is black.
+//! feels a bit 2D flat"; and that evening: "the agent button with its glow is good, still give me some more variants of that"). In the OS Store as "Her own light" and four more (`fp.button`, 1019 to 1029). As the phone comes the button is a drop, lit in that way (1066; the owner, 29 December: "new default"), and before that it was a plain black round.
 //!
 //! Nothing shines on it but she: her ring of dust, and the soft light that goes round in it (ring.rs, at rest). What is another one from look to look is only where that light goes: round her, out at the edge, to the side across from her. It is one
 //! function (`Light::parts`), and a row of numbers for each (`LOOKS`). None of it is outside of the black. Her ring is untouched.
@@ -38,17 +38,19 @@ pub struct Light {
     day: bool,
 }
 const NONE: Light = Light { pool: [1.0, 1.0, 0.0, 0.0], rim: [0.0, 1.0, 0.0, 0.0], brim: [0.0; 2], across: [1.0, 0.0, 0.0], turn: [0.0; 2], pressed: [0.7, 0.4], day: false };
-/// Each as it is called in `fp.button` (faceplate/look.rs), the first one first; `plain` is none of them.
-pub const LOOKS: [(&str, Look); 9] = [
+/// Each as it is called in `fp.button` (faceplate/look.rs), the phone's own first; `round`, a plain black round, is none of them.
+pub const LOOKS: [(&str, Look); 11] = [
+    ("drop", Look { is: Is::Drop, light: HERS }),
     ("lit", Look { is: Is::Round, light: HERS }),
     ("brim", Look { is: Is::Round, light: Light { brim: [0.085, 0.15], rim: [0.9, 0.45, 0.03, 0.16], pressed: [0.8, 0.6], ..NONE } }),
     ("turn", Look { is: Is::Round, light: Light { turn: [0.80, 2.2], pool: [5.0, 5.0, 0.02, 0.05], pressed: [0.6, 0.15], ..NONE } }),
     ("across", Look { is: Is::Round, light: Light { across: [9.0, 0.34, 0.62], pool: [4.0, 4.0, 0.02, 0.06], pressed: [0.6, 0.3], ..NONE } }),
     ("day", Look { is: Is::Round, light: Light { pool: [8.0, 5.2, 0.10, 0.30], rim: [1.0, 0.5, 0.10, 0.55], day: true, pressed: [0.4, 0.3], ..NONE } }),
-    ("drop", Look { is: Is::Drop, light: HERS }),
     ("bare", Look { is: Is::Bare, light: NONE }),
     ("tile", Look { is: Is::Tile, light: NONE }),
     ("hole", Look { is: Is::Hole, light: NONE }),
+    ("glass", Look { is: Is::Glass, light: NONE }),
+    ("mist", Look { is: Is::Mist, light: NONE }),
 ];
 const HERS: Light = Light { pool: [7.0, 4.6, 0.055, 0.125], rim: [1.15, 0.5, 0.05, 0.42], ..NONE };
 
@@ -65,6 +67,15 @@ pub enum Is {
     Tile,
     /// The page is cut open: one sees how thick it is, and her deep down in there. Touched she comes up.
     Hole,
+    /// The drop of glass, and one sees the page through it; and that with the page out of focus behind it (glaze.rs).
+    Glass,
+    Mist,
+}
+impl Is {
+    /// It stands on the glass's lower edge, whatever it is made of.
+    pub fn drops(self) -> bool {
+        matches!(self, Is::Drop | Is::Glass | Is::Mist)
+    }
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Look {
@@ -256,11 +267,11 @@ pub fn grey(v: f32) -> Color {
 }
 /// The same for each look: a drop is wider at its foot.
 pub fn half(is: Is) -> i32 {
-    if is == Is::Drop { 72 } else { HALF }
+    if is.drops() { 72 } else { HALF }
 }
 /// And as it opens or closes. A drop's own is as wide already: were it a little more, a piece of the light at its foot would go out in the moment it comes to rest.
 fn grown(is: Is) -> i32 {
-    if is == Is::Drop { half(is) } else { GROWN }
+    if is.drops() { half(is) } else { GROWN }
 }
 impl Look {
     /// There is something to lay on the black.

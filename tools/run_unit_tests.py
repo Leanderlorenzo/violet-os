@@ -1684,6 +1684,7 @@ def build_dag(jobs: int, rustc_bin: Path, cargo_bin: Path, cc_bin: str, cas: Com
         ("cpufreq", "targets/moto-g-pure/test_cpufreq.rs", "build/tests/power2/cpufreq_test", [], [], None, 15),
         ("charger", "targets/moto-g-pure/test_charger.rs", "build/tests/power2/charger_test", [], [], None, 15),
         ("accel_fogona", "targets/moto-g-play-2024/test_accel.rs", "build/tests/power2/accel_fogona_test", [], [], None, 15),
+        ("camera_fogona", "targets/moto-g-play-2024/test_camera.rs", "build/tests/camera_fogona", [], [], None, 15),
         ("memprot", "runtime/open/tests/memprot_host.rs", "build/tests/memprot/host", [], [], None, 12),
         ("paging4", "runtime/open/tests/paging_host.rs", "build/tests/scale/paging4", [], [], None, 10),
         ("paging64", "runtime/open/tests/paging_host.rs", "build/tests/scale/paging64", ["--cfg", "page64"], [], None, 10),

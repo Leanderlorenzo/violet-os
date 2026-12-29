@@ -16,13 +16,6 @@ fn paths(name: &str) -> &'static [&'static str] {
         "get" => &["M12 4.500v11M7 11l5 5 5-5M5 20h14"],
         // (once more: a round that runs straight into the corner of its head, which stands even on both sides of it)
         "turn" => &["M20.500 4.300v4.600h-4.600", "M20.500 8.900L17.700 6.100A8.200 8.200 0 1 0 20 13.800"],
-        // (two that come out of one, as at the thumb and on Home: topedge/src/signs.rs)
-        "fork" => &[
-            "M9.100 6.400a2.300 2.300 0 1 1-4.600 0a2.300 2.300 0 1 1 4.600 0z",
-            "M19.500 6.400a2.300 2.300 0 1 1-4.600 0a2.300 2.300 0 1 1 4.600 0z",
-            "M14.300 17.600a2.300 2.300 0 1 1-4.600 0a2.300 2.300 0 1 1 4.600 0z",
-            "M6.800 8.700v.9a2.900 2.900 0 0 0 2.900 2.900h4.600a2.900 2.900 0 0 0 2.900-2.900v-.9M12 12.500v2.800",
-        ],
         "chats" => &["M4.500 8.300h15M4.500 15.700h9.500"],
         "new" => &["M19.300 12.700V17a2.500 2.500 0 0 1-2.500 2.500H7A2.500 2.500 0 0 1 4.500 17V7.200A2.500 2.500 0 0 1 7 4.700h4.300", "M10 14l.6-2.600L17.900 4.100a1.450 1.450 0 0 1 2.100 2.100l-7.400 7.300z"],
         "qr" => &[
@@ -162,6 +155,11 @@ impl Mask {
         let whole = side.ceil() as usize + 2 * PAD as usize;
         let k = side / 24.;
         let mut far = vec![f32::MAX; whole * whole];
+        if name == "fork" {
+            // (the phone's one drawing of it, as at the thumb and on Home)
+            let on = |i: usize, aside: f32| (i as f32 + 0.5 - PAD as f32 - aside) / k;
+            far.iter_mut().enumerate().for_each(|(i, far)| *far = line::fork_away(on(i % whole, aside.0), on(i / whole, aside.1), width / k / 2.) * k);
+        }
         for path in paths(name) {
             let (fill, data) = path.strip_prefix('#').map_or((false, *path), |d| (true, d));
             for run in lines(data) {
@@ -265,7 +263,8 @@ mod tests {
 
     #[test]
     fn every_sign_can_be_read_and_stays_in_its_box() {
-        for name in ALL {
+        // (the fork is no path: it is drawn by its distance)
+        for name in ALL.into_iter().filter(|n| *n != "fork") {
             let all: Vec<P> = paths(name).iter().flat_map(|p| lines(p.trim_start_matches('#'))).flatten().collect();
             assert!(all.len() > 2, "{name}");
             assert!(all.iter().all(|p| (2.5..22.).contains(&p.0) && (2.5..22.).contains(&p.1)), "{name}: {all:?}");

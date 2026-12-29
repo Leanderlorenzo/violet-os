@@ -6,10 +6,16 @@ const TONES: Tones = Tones { key: 0xFFD2_D2D2, card: 0xFFD2_D2D2, row: 0xFFFF_FF
 fn menu(words: &[&str]) -> (Menu, Typography) {
     let f = Typography::load();
     let rows = words.iter().enumerate().map(|(n, w)| { let r = Row::new(*w, n == 1); if n + 1 == words.len() { r.apart() } else { r } }).collect();
-    (Menu::open(&f, rows, Shape::round([21.0, 747.0, 34.0, 34.0], 0), KEY, 737.0), f)
+    (Menu::new(&f, rows, Shape::round([21.0, 747.0, 34.0, 34.0], 0), KEY, 737.0), f)
 }
+fn goes(m: &mut Menu, pictures: usize) {
+    (0..pictures).for_each(|_| m.step(1.0 / 60.0));
+}
+const ON_KEY: (f32, f32) = (KEY[0] + 20.0, KEY[1] + 24.0);
+/// A tap on its key opens it.
 fn open(m: &mut Menu) {
-    (0..60).for_each(|_| m.step(1.0 / 60.0));
+    assert_eq!(m.touch(TOUCH_UP, ON_KEY.0, ON_KEY.1), Did::Nothing);
+    goes(m, 60);
     assert!(m.far() == 1.0 && !m.moving());
 }
 fn drawn(m: &Menu, f: &Typography) -> Canvas {
@@ -37,6 +43,7 @@ fn what_lies_in_it_lies_even() {
     assert!(long.card()[2] > wide + 60.0 && long.card()[2] < 360.0 - 2.0 * BESIDE);
     // the first row under a finger: ten from the card's three sides, and round its own corner the card is nowhere thinner than that
     m.touch(TOUCH_DOWN, 100.0, m.middle(0).1);
+    m.light = None;
     let c = drawn(&m, &f);
     let row = ((left + ROUND) * 2.0, (top + ROUND) * 2.0);
     let at = |x: f32, y: f32| c.get(x as i32, y as i32);
@@ -51,57 +58,95 @@ fn what_lies_in_it_lies_even() {
     }
 }
 
-/// It opens out of its key and goes back into it (how: pours/tests.rs), and the row one chose is seen for four pictures before it goes.
+/// A finger on its key lights that and makes it larger, and as it lifts the menu opens. One that stays opens it after a moment, and need not lift; one that leaves the key before that meant something else.
 #[test]
-fn what_was_chosen_is_seen_before_it_goes() {
+fn a_tap_opens_it_and_so_does_a_finger_that_stays() {
     let (mut m, f) = menu(&["One", "Two", "Three"]);
-    assert_eq!(room(&drawn(&m, &f)), Some(Rect::new(42, 1494, 110, 1562)), "in its first picture only what its sign stands on");
-    open(&mut m);
-    let (x, y) = m.middle(2);
-    m.touch(TOUCH_DOWN, x, y);
-    assert_eq!(m.touch(TOUCH_UP, x, y), Did::Chose(2));
-    // no other touch is its own any more
-    assert!(m.goes() && m.moving() && m.touch(TOUCH_DOWN, m.middle(0).0, m.middle(0).1) == Did::Nothing && m.at() == Some(2));
-    let stands = (0..60).take_while(|_| { m.step(1.0 / 60.0); m.far() == 1.0 }).count();
-    assert!((3..=5).contains(&stands), "{stands} pictures");
-    assert_eq!(m.at(), Some(2), "and goes with the card");
-    (0..60).for_each(|_| m.step(1.0 / 60.0));
+    goes(&mut m, 4);
+    assert!(m.lit() > 0.9 && m.far() == 0.0);
+    goes(&mut m, 4);
+    let key = room(&drawn(&m, &f)).unwrap();
+    assert!(key.width() > 72 && key.width() == key.height(), "it grows under the finger: {key:?}");
+    let mut held = m;
+    goes(&mut held, 4);
+    assert!(held.far() > 0.0, "it has stayed for 0.18 s");
+    let (mut m, _) = menu(&["One", "Two", "Three"]);
+    goes(&mut m, 3);
+    assert!(m.touch(TOUCH_UP, ON_KEY.0, ON_KEY.1) == Did::Nothing && !m.goes());
+    goes(&mut m, 3);
+    assert!(m.far() > 0.1);
+    let (mut m, _) = menu(&["One", "Two", "Three"]);
+    goes(&mut m, 3);
+    assert!(m.touch(TOUCH_MOVE, 180.0, 740.0) == Did::Left && m.goes());
+    goes(&mut m, 30);
+    assert!(m.gone() && m.far() == 0.0);
+}
+
+/// Straight on from the key into the menu, and over its rows: one mark goes along, a little behind, and never stands on two. Let go on a row that is chosen, and the menu goes with the next picture.
+#[test]
+fn one_mark_goes_along_with_the_finger() {
+    let (mut m, f) = menu(&["One", "Two", "Three"]);
+    goes(&mut m, 13);
+    // (it has only begun, and has the touch)
+    let rows: Vec<(f32, f32)> = (0..3).map(|n| m.middle(n)).collect();
+    m.touch(TOUCH_MOVE, ON_KEY.0, 737.0);
+    m.touch(TOUCH_MOVE, rows[2].0, rows[2].1);
+    assert_eq!((m.at(), m.mark()), (Some(2), (1.0, m.tops[2])), "it is there at once where the finger is");
+    goes(&mut m, 60);
+    for n in [1, 0, 1, 2] {
+        let from = m.mark().1;
+        m.touch(TOUCH_MOVE, rows[n].0, rows[n].1);
+        let way: Vec<f32> = (0..12).map(|_| { goes(&mut m, 1); (m.mark().1 - from) / (m.tops[n] - from) }).collect();
+        assert!(way[0] < 0.5 && way[3] > 0.8 && way.iter().all(|k| *k < 1.01) && way[11] == 1.0, "{way:?}");
+    }
+    m.light = None;
+    let c = drawn(&m, &f);
+    let lit: Vec<bool> = rows.iter().map(|r| c.get((r.0 * 2.0 + 20.0) as i32, (r.1 * 2.0) as i32) == TONES.row).collect();
+    assert_eq!(lit, [false, false, true]);
+    assert_eq!(m.touch(TOUCH_UP, rows[2].0, rows[2].1), Did::Chose(2));
+    assert!(m.goes() && !m.has(TOUCH_DOWN, rows[0].0, rows[0].1), "and no other touch is its own");
+    goes(&mut m, 1);
+    assert!(m.far() < 1.0);
+    goes(&mut m, 90);
     assert!(m.gone() && room(&drawn(&m, &f)).is_none());
 }
 
-/// A finger that stays down goes over the rows and lifts on one. The row it is on is another one at once: nothing slides.
+/// Beyond the menu the mark goes out and the card clings to the finger; let go there nothing is chosen, and it stays open. A tap beside it closes it, as that finger lifts, wherever that is by then.
 #[test]
-fn a_finger_that_stays_goes_over_the_rows() {
-    let (mut m, f) = menu(&["One", "Two", "Three"]);
-    open(&mut m);
-    let rows: Vec<(f32, f32)> = (0..3).map(|n| m.middle(n)).collect();
-    for n in [2, 1, 0, 1] {
-        assert_eq!((m.touch(TOUCH_MOVE, rows[n].0, rows[n].1), m.at()), (Did::Nothing, Some(n)));
-        let c = drawn(&m, &f);
-        let lit: Vec<bool> = rows.iter().map(|r| c.get((r.0 * 2.0 + 20.0) as i32, (r.1 * 2.0) as i32) == TONES.row).collect();
-        assert_eq!(lit, (0..3).map(|k| k == n).collect::<Vec<_>>());
-        assert!(!m.moving());
-    }
-    assert_eq!(m.touch(TOUCH_UP, rows[1].0, rows[1].1), Did::Chose(1));
-    // off all of them, and lifted there: it goes and nothing is chosen
+fn let_go_outside_it_stays_open() {
     let (mut m, _) = menu(&["One", "Two", "Three"]);
     open(&mut m);
-    m.touch(TOUCH_MOVE, rows[1].0, rows[1].1);
-    m.touch(TOUCH_MOVE, 340.0, 300.0);
-    assert_eq!((m.at(), m.touch(TOUCH_UP, 340.0, 300.0)), (None, Did::Left));
+    let (x, y) = m.middle(0);
+    m.touch(TOUCH_DOWN, x, y);
+    m.touch(TOUCH_MOVE, x, 300.0);
+    goes(&mut m, 40);
+    let up = m.pour().body().at[1];
+    assert!(m.at().is_none() && m.mark().0 < 0.02 && up < m.card()[1] - 10.0, "{up}");
+    assert_eq!(m.touch(TOUCH_UP, x, 300.0), Did::Nothing);
+    goes(&mut m, 100);
+    assert!(!m.goes() && !m.moving() && m.pour().body().at == m.card());
+    assert_eq!((m.touch(TOUCH_DOWN, 180.0, 200.0), m.touch(TOUCH_MOVE, x, y), m.at(), m.touch(TOUCH_UP, x, y)), (Did::Nothing, Did::Nothing, None, Did::Left));
+    assert!(m.goes());
+    // (between two groups there is nobody, and it stays)
+    let (mut m, _) = menu(&["One", "Two", "Three"]);
+    open(&mut m);
+    let gap = m.card()[1] + 111.0;
+    assert_eq!((m.touch(TOUCH_DOWN, x, gap), m.touch(TOUCH_UP, x, gap), m.goes()), (Did::Nothing, Did::Nothing, false));
 }
 
-/// A tap opens it and it stays; a second one chooses, or closes it where it comes down beside it, and what that finger does then is nothing to anybody.
+/// It takes a touch in any picture: a tap beside it as it only comes sends it back, and one on its key as it goes brings it again.
 #[test]
-fn a_tap_opens_it_and_a_second_one_chooses() {
-    let begin = || { let (mut m, _) = menu(&["One", "Two", "Three"]); let at = (KEY[0] + 20.0, KEY[1] + 24.0); m.touch(TOUCH_MOVE, at.0 + 3.0, at.1); assert_eq!(m.touch(TOUCH_UP, at.0, at.1), Did::Nothing); open(&mut m); m };
-    let mut m = begin();
-    let (x, y) = m.middle(2);
-    assert_eq!((m.touch(TOUCH_DOWN, x, y), m.touch(TOUCH_UP, x, y)), (Did::Nothing, Did::Chose(2)));
-    let mut m = begin();
-    assert_eq!((m.touch(TOUCH_DOWN, 180.0, 200.0), m.touch(TOUCH_MOVE, x, y), m.at(), m.touch(TOUCH_UP, x, y)), (Did::Left, Did::Nothing, None, Did::Nothing));
-    // (between two groups there is nobody, and it stays)
-    let mut m = begin();
-    let gap = m.card()[1] + 111.0;
-    assert_eq!((m.touch(TOUCH_DOWN, x, gap), m.touch(TOUCH_UP, x, gap)), (Did::Nothing, Did::Nothing));
+fn it_turns_round_in_any_picture() {
+    let (mut m, _) = menu(&["One", "Two", "Three"]);
+    m.touch(TOUCH_UP, ON_KEY.0, ON_KEY.1);
+    goes(&mut m, 5);
+    assert_eq!((m.touch(TOUCH_DOWN, 180.0, 200.0), m.touch(TOUCH_UP, 180.0, 200.0)), (Did::Nothing, Did::Left));
+    goes(&mut m, 8);
+    let far = m.far();
+    assert!(m.goes() && (0.1..0.9).contains(&far) && m.has(TOUCH_DOWN, ON_KEY.0, ON_KEY.1));
+    m.touch(TOUCH_DOWN, ON_KEY.0, ON_KEY.1);
+    goes(&mut m, 2);
+    assert_eq!(m.touch(TOUCH_UP, ON_KEY.0, ON_KEY.1), Did::Nothing);
+    goes(&mut m, 60);
+    assert!(m.far() == 1.0 && !m.goes());
 }

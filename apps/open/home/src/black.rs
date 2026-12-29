@@ -4,7 +4,7 @@ use violet::faceplate::{
     self as fp,
     branch::{Cover, Liquid, CELL},
     carried::Mask,
-    dark, Style, Typography, SCALE,
+    dark, line, Style, Typography, SCALE,
 };
 use violet::{canvas::mix_w, Canvas, Color, Rect};
 
@@ -108,7 +108,7 @@ pub fn without_ground(mut tile: Canvas, mask: &[u8], ground: Color) -> Canvas {
 
 // ---------------------------------------------------------------- what stands in it
 
-/// The line signs, by one hand with those of the top edge: 24 by 24, a line of 1.8 with round ends.
+/// The line signs, by one hand with those of the top edge: 24 by 24, one line with round ends.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Sign {
     /// `< >`
@@ -116,50 +116,47 @@ pub enum Sign {
     Bin,
     Undo,
     Check,
-    /// The one Violet at the thumb has for the same (topedge/src/signs.rs): two that come out of one.
+    /// The one there is everywhere for Mod (faceplate/line.rs): two that come out of one.
     Fork,
 }
-/// How large it is over a word, how thick its line; how far over the middle it begins, and how far under it the word's line.
+/// How large it is over a word, how thick its line; how far over the middle it begins, and how far under it the word's line. Between the trash and its word is as much as its capital is high, nine and a half. (It was six, with the word at 14 and the line at
+/// 1.8, twice as heavy as the letters. The owner, 29 December: "seems to me slightly too close to the icon", "make sure this whole thing has optimized design and looks more neat, maybe also slightly smaller font size".)
 const SIGN: f32 = 22.0;
-const LINE: f32 = 1.8;
-const OVER: f32 = 19.0;
-const UNDER: f32 = 1.0;
-pub const T14: Style = Style { mono: false, size: 14.0, line: 20.0, weight: 400, tracking_em: -0.006, uppercase: false };
+const LINE: f32 = 1.5;
+const OVER: f32 = 22.0;
+const UNDER: f32 = 3.0;
+pub const T13: Style = Style { mono: false, size: 13.0, line: 16.0, weight: 400, tracking_em: -0.006, uppercase: false };
 
 fn arc((cx, cy): (f32, f32), r: f32, from: f32, to: f32) -> impl Iterator<Item = (f32, f32)> {
     (0..=24).map(move |i| (from + (to - from) * i as f32 / 24.0).to_radians()).map(move |a| (cx + r * a.cos(), cy + r * a.sin()))
 }
-/// Its lines.
+/// Its lines (the fork has none of its own). As large as they look, not as they measure: `< >` is all air and stands wider than the trash.
 fn lines(sign: Sign) -> Vec<Vec<(f32, f32)>> {
     let both = |run: &[(f32, f32)]| vec![run.to_vec(), run.iter().map(|&(x, y)| (24.0 - x, y)).collect()];
     match sign {
-        Sign::Code => both(&[(8.8, 7.4), (4.2, 12.0), (8.8, 16.6)]),
+        Sign::Code => both(&[(8.4, 7.2), (3.6, 12.0), (8.4, 16.8)]),
         Sign::Bin => {
-            let mut lid: Vec<_> = vec![(9.5, 7.0)];
-            lid.extend(arc((10.8, 5.6), 1.3, 180.0, 270.0));
-            lid.extend(arc((13.2, 5.6), 1.3, 270.0, 360.0));
-            lid.push((14.5, 7.0));
-            let mut body: Vec<_> = vec![(7.0, 7.2)];
-            body.extend(arc((9.7, 17.7), 2.0, 176.0, 90.0));
-            body.extend(arc((14.3, 17.7), 2.0, 90.0, 4.0));
-            body.push((17.0, 7.2));
-            vec![vec![(5.0, 7.2), (19.0, 7.2)], lid, body]
+            // (its lid and its foot lie on whole pixels)
+            let mut lid: Vec<_> = vec![(9.4, 7.0)];
+            lid.extend(arc((10.8, 5.76), 1.4, 180.0, 270.0));
+            lid.extend(arc((13.2, 5.76), 1.4, 270.0, 360.0));
+            lid.push((14.6, 7.0));
+            let mut body: Vec<_> = vec![(6.9, 7.09)];
+            body.extend(arc((9.75, 17.54), 2.1, 176.0, 90.0));
+            body.extend(arc((14.25, 17.54), 2.1, 90.0, 4.0));
+            body.push((17.1, 7.09));
+            vec![vec![(5.0, 7.09), (19.0, 7.09)], lid, body]
         }
-        Sign::Undo => vec![vec![(4.5, 5.0), (4.5, 10.0), (9.5, 10.0)], arc((12.06, 13.56), 8.0, 206.5, 526.0).collect()],
+        Sign::Undo => vec![vec![(5.45, 4.8), (5.45, 9.27), (9.9, 9.27)], arc((12.05, 12.55), 7.35, 206.4, 526.0).collect()],
         Sign::Check => vec![vec![(5.2, 12.6), (9.9, 17.2), (18.8, 7.4)]],
-        Sign::Fork => {
-            let mut arms = vec![(6.8, 8.7)];
-            arms.extend(arc((9.7, 9.6), 2.9, 180.0, 90.0));
-            arms.extend(arc((14.3, 9.6), 2.9, 90.0, 0.0));
-            arms.push((17.2, 8.7));
-            let end = |x: f32, y: f32| arc((x, y), 2.3, 0.0, 360.0).collect();
-            vec![end(6.8, 6.4), end(17.2, 6.4), end(12.0, 17.6), arms, vec![(12.0, 12.5), (12.0, 15.3)]]
-        }
+        Sign::Fork => Vec::new(),
     }
 }
 /// It in white, `side` across from (x, y) on (points).
 fn draw_sign(cv: &mut Canvas, sign: Sign, x: f32, y: f32, side: f32) {
     let (k, half) = (side * SCALE / 24.0, LINE * SCALE / 2.0);
+    // (a line three pixels wide has its middle in one: so a straight one is as sharp as a letter)
+    let (x, y) = (x + 0.5 / SCALE, y + 0.5 / SCALE);
     let runs: Vec<Vec<(f32, f32)>> = lines(sign).into_iter().map(|run| run.into_iter().map(|(a, b)| (x * SCALE + a * k, y * SCALE + b * k)).collect()).collect();
     let on = Rect::new((x * SCALE) as i32 - 2, (y * SCALE) as i32 - 2, ((x + side) * SCALE) as i32 + 3, ((y + side) * SCALE) as i32 + 3).intersect(cv.clip());
     // (how near each pixel is to a line: asked of each piece of a line only for those beside it. Asked of all of them for every pixel, two signs were a third of the turn in which a tile was taken)
@@ -180,9 +177,14 @@ fn draw_sign(cv: &mut Canvas, sign: Sign, x: f32, y: f32, side: f32) {
         }
     }
     for (i, far) in near.into_iter().enumerate() {
-        let much = (0.5 + half - far.sqrt()).clamp(0.0, 1.0);
+        let (px, py) = (on.x0 + (i % wide) as i32, on.y0 + (i / wide) as i32);
+        let away = match sign {
+            Sign::Fork => line::fork_away((px as f32 + 0.5 - x * SCALE) / k, (py as f32 + 0.5 - y * SCALE) / k, half / k) * k,
+            _ => far.sqrt() - half,
+        };
+        let much = (0.5 - away).clamp(0.0, 1.0);
         if much > 0.0 {
-            cv.blend(on.x0 + (i % wide) as i32, on.y0 + (i / wide) as i32, dark::WHITE, much);
+            cv.blend(px, py, dark::WHITE, much);
         }
     }
 }
@@ -192,11 +194,11 @@ pub struct Item(Mask);
 impl Item {
     /// Their middle at (x, y), points; whole ones, or the word would stand between two pixels.
     pub fn new(f: &Typography, sign: Sign, word: &str, x: f32, y: f32) -> Item {
-        let wide = f.width(T14, word);
-        Item(Mask::of(room(x, y, (wide.max(SIGN) / 2.0 + 4.0, 25.0)), |cv, dx, dy| {
+        let wide = f.width(T13, word);
+        Item(Mask::of(room(x, y, (wide.max(SIGN) / 2.0 + 4.0, 26.0)), |cv, dx, dy| {
             let (x, y) = (x + dx as f32 / SCALE, y + dy as f32 / SCALE);
             draw_sign(cv, sign, x - SIGN / 2.0, y - OVER, SIGN);
-            f.label(cv, T14, word, ((x - wide / 2.0) * SCALE).round() / SCALE, y + UNDER, dark::WHITE);
+            f.label(cv, T13, word, ((x - wide / 2.0) * SCALE).round() / SCALE, y + UNDER, dark::WHITE);
         }))
     }
     /// `by` so far from its place (device pixels), `seen` of it there, `size` times as large about (x, y), points on the glass: it gets clear where it stands.

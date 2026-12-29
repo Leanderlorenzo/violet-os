@@ -349,7 +349,7 @@ fn nothing_sticks_at_the_head_and_each_category_keeps_its_place() {
     };
     let top = at(&mut s, 0.0);
     // (clear of both soft edges, and of the bar)
-    let (low, foot) = (2 * 62, 2 * 676);
+    let (low, foot) = (2 * 62, 2 * (violet::shop::bar::TOP - violet::shop::bar::CLEAR_OF_IT) as usize);
     for off in [0.5, 6.0, 30.0, 61.0, 88.0, 200.5, 433.0, 61.0, 6.0] {
         let (now, up) = (at(&mut s, off), (off * 2.0) as usize);
         for y in (low..foot - up).step_by(5) {

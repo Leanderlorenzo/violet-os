@@ -26,6 +26,7 @@ mod power;
 mod see;
 mod signs;
 mod thumb;
+mod glaze;
 #[cfg(test)]
 mod tests;
 // (what the runtime does with its frames, as the phone has it: whole.rs)
@@ -35,6 +36,10 @@ extern crate alloc;
 #[allow(dead_code)]
 #[path = "../../../../runtime/open/fog.rs"]
 mod fog;
+#[cfg(test)]
+#[allow(dead_code)]
+#[path = "../../../../runtime/open/pane.rs"]
+mod pane;
 #[cfg(test)]
 #[allow(dead_code, unused_imports, unexpected_cfgs)]
 #[path = "../../../../runtime/open/motion_draw.rs"]
@@ -683,7 +688,8 @@ impl Pictures {
         self.spans.rotate_right(1);
         self.spans[0] = [reach, from];
         let (g, h, fog) = (grip, foot.1, fog.unwrap_or_default());
-        Some((changed.intersect(Rect::new(0, 0, 720, 1600)), [reach, keep, band, g[0], g[1], g[2], g[3], i32::from(all), fog.at, fog.deep as i32, fog.milk as i32, foot.0, h[0], h[1], h[2], h[3], self.lighter]))
+        let [y, wide, high, line, melts, rim, into, soft] = e.thumb.figure().filter(|_| from < 1600).map_or([0; 8], |f| f.words());
+        Some((changed.intersect(Rect::new(0, 0, 720, 1600)), [reach, keep, band, g[0], g[1], g[2], g[3], i32::from(all), fog.at, fog.deep as i32, fog.milk as i32, foot.0, h[0], h[1], h[2], h[3], self.lighter, y, wide, high, line, melts, rim, into, soft]))
     }
 
     /// All that is pulled down, drawn anew, and black where something was before.
@@ -863,7 +869,7 @@ impl Pictures {
             draw::lights(&self.sign, [x, y, self.sign.w as i32 / 2], None, out, r);
         }
         if let Some(within) = &self.thumb {
-            e.thumb.lay(&within.cv, out, r);
+            e.thumb.lay(within, out, r);
         }
         e.beside.lay(&self.loud.0, &e.volume, out, r);
         e.see.draw(out, r, self.now);
@@ -896,7 +902,7 @@ fn main() {
     e.panel.ahead = fp::ring::clock() - begun.elapsed().as_secs_f64();
     // at rest from the first moment on: Display draws the drop round the camera while the rest is got ready, which takes
     // seconds right after a start, when every application wants the processor
-    glass.show(Rect::new(0, 0, 2, 2), [0, 256, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1600, 0, 0, 0, 0, 0], |_, _| {});
+    glass.show(Rect::new(0, 0, 2, 2), std::array::from_fn(|i| match i { 1 => 256, 11 => 1600, _ => 0 }), |_, _| {});
     let mut p = Pictures::new();
     p.warm(&e, &f);
     glass.warm();
@@ -999,6 +1005,13 @@ fn main() {
         moving = e.seen() && e.busy();
         if !e.seen() {
             continue;
+        }
+        if beaten && e.thumb.figure().is_some() {
+            // (she is of glass: her dust has the ink that is seen on what is behind it)
+            let (x, y) = e.thumb.ring_at();
+            let page = violet::sys(&format!("top ground {} {} {}", (x * SCALE) as i32, (y * SCALE) as i32, (14.0 * SCALE) as i32));
+            let mut light = page.split_whitespace().map(|v| v.parse::<f32>().unwrap_or(255.0));
+            e.thumb.behind(std::array::from_fn(|_| light.next().unwrap_or(255.0)), 1.0 / 30.0);
         }
         if beaten && e.card.as_ref().is_some_and(|c| card::speaks(&c.stands)) {
             // (what is not told is no voice: her ring has a way of its own to listen to nobody)

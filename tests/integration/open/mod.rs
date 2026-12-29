@@ -97,6 +97,8 @@ shipped! {
     toplayer = "../../../runtime/open/toplayer.rs";
     // How a page goes softly out of focus while Violet looks at it (scenarios/topedge.rs).
     fog = "../../../runtime/open/fog.rs";
+    // The page seen through a piece of glass (scenarios/topedge.rs).
+    pane = "../../../runtime/open/pane.rs";
     // Light turns into dark on all of the glass (scenarios/turn.rs).
     turn = "../../../runtime/open/turn.rs";
     powerctl = "../../../runtime/open/powerctl.rs";

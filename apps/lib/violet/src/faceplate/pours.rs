@@ -1,21 +1,25 @@
-//! A card that comes out of a key and goes back into it: one body, as the iPhone's menus are one (docs/design/os-store/v28.md, "A menu out of its key").
+//! A card that comes out of a key and goes back into it, by the law of the iPhone's menus (docs/design/os-store/v29.md, "Measured on the iPhone", 1: read there in every picture; all lengths are times 0.9 here).
 //!
-//! The key stays where it is. A drop leaves it, as round and as large as the key, joined to it by a neck until that gives; on its way it gets as large as the card, and takes the card's corners. It goes back the same way: small, a neck,
-//! and it is in the key again. One spring moves all of that (place, size and corner), so nothing of it has a way of its own, and it can be turned round at any moment.
+//! There are two bodies in one skin. As it comes, the key itself is the drop: it gets small and goes a quarter of the way along, and out of its middle grows the card, softly joined to it for as long as the two are near. As it goes, the
+//! card gets as small as a dot, and the key grows again, takes the drop in, is thrown a little past its place by that, and comes back. So at rest there is the one or the other, never both.
 //!
-//! What is written on the card lies on the body and goes with it: about the same centre, as much smaller as the body is, out of focus and pale at first. No edge uncovers it, and it never goes sideways by itself. It is drawn once, at its full
-//! size, and that picture is carried; where the card rests it is drawn itself, so nothing is left that could jump.
+//! **One number moves it** (`way`, 0 to 1: a spring that passes its end by 3 %, once): the card's width; its height, for the body is as high as it is wide at first and turns into the card's proportion on its way; its middle; the key; and how
+//! much of what is written is seen, and how sharp. So nothing comes loose. Only two things have a time of their own: up or down the card goes farther than its place and comes home (`dips`: a drop with a weight, that falls out of the key and is
+//! caught), and its corners come last (`corners`): it is round until nearly all of it is there. Turned round, wherever it is, each of them goes on from where it is and as fast as it is.
+//!
+//! What is written on the card lies on the body, from its upper left corner on, and as large as that is; out of focus and pale at first. Where the body is still round it melts into the rim. It is drawn once, at its full size, and that picture
+//! is carried; where the card rests it is drawn itself, so nothing is left that could jump. It has no shade.
 //!
 //! ```ignore
 //! let mut card = Pour::new(Shape::round([304., 746., 34., 34.], GREY), Shape { at: [124., 500., 226., 232.], corner: 34.0, tone: GREY }); // shut
-//! card.opens();                                   // or `closes`: whenever, from wherever it is
+//! card.presses(true);                             // a finger is on the key: it lights (`lit`) and grows
+//! card.opens();                                   // or `closes`: whenever, from wherever it is (`opens_at`, `closes_at`: as fast as a finger threw it)
+//! card.pulls(Some([0.0, 80.0]));                  // a finger is so far beyond the open card: it clings to that; None: it has let go
 //! if card.step(dt) { /* another picture */ }      // seconds since the last one; every loop has to come back for that as long as `moving`
-//! // the page (as much darker as `far` says), then this, then the sign of the key, at its place and `key_size` times as large
+//! // the page (as much darker as `far` says) WITHOUT the key, then this, then the sign of the key where, as large and as clear as `sign` says
 //! card.draw(cv, [0, 0], what, |cv, dx, dy| { /* what is written on the card, at its place on the glass and (dx, dy) device pixels from there */ });
-//! if card.gone() { /* forget it */ }
+//! if card.gone() { /* the key is itself again: draw that, and forget this */ }
 //! ```
-//!
-//! Where the card takes its key's own place (`itself`), it is the key that becomes the card, and none stays behind: the sides the two have in common stand still, and the key's sign goes with the body (`sign`).
 //!
 //! `what` says which writing it is: a number that is another one whenever `write` would draw something else (the row under a finger, the page's appearance). While the card moves `write` is asked only then.
 use super::branch::{smooth, Cover, Liquid, Part, CELL};
@@ -26,31 +30,67 @@ use crate::canvas::{blend_slice_w, fill_u32, mix_slices, mix_toward, mix_w};
 use crate::{corner::stretch, Canvas, Color, Rect};
 use std::{cell::RefCell, sync::atomic::{AtomicU64, Ordering}};
 
-/// It is there but for 2 % after 13 pictures, a little too large once, and rests after 23 but for a hair (the iPhone: 16 and 27). It goes back in 13, as evenly as that one.
-pub const OPENS: Spring = spring(0.36, 0.66);
-pub const CLOSES: Spring = spring(0.32, 1.0);
-/// What is written leaves sooner than it came: so fast it turns from the one into the other, when the card is turned round.
-const TURNS: Spring = spring(0.21, 1.0);
-/// It goes for a place so far behind its key, and is there while it still has speed: a spring creeps at its end, and a drop does not.
-const BEHIND: f32 = 0.07;
-/// The key swings once as the drop runs into it: so fast at first, and like this. That is 4 % of its size.
-const KICK: f32 = 1.35;
-const SWINGS: Spring = spring(0.26, 0.62);
-/// So much of its way it is behind with its size: a drop leaves first, and gets large then.
-const LATER: f32 = 1.35;
-/// How softly the drop and its key run into each other (points), and by when no more.
-const NECK: f32 = 58.0;
-const PARTS: (f32, f32) = (0.16, 0.60);
-/// The neck is no softer than so many times what the key looks out of the drop.
-const OUT: f32 = 1.15;
-/// It is a round drop until here, and has the card's corners from there on (of its way).
-const ROUND: (f32, f32) = (0.16, 0.70);
-/// Where the key itself becomes the card its sign goes in this part of the way, and comes back in that: there is something on the body in every picture.
-const SIGNED: [(f32, f32); 2] = [(0.02, 0.36), (0.06, 0.58)];
-/// Its tone turns from the key's into the card's between here and there (of its way).
-const TURNS_INTO: (f32, f32) = (0.10, 0.62);
-/// In a round body what is written is so much smaller than in the card.
-const INSIDE: f32 = 0.15;
+/// It comes, and it goes: half of it is there after 5 pictures, all of it after 12, and it passes that by 3 % once. It goes back in 20, slower than it came.
+pub const OPENS: Spring = spring(0.35, 0.75);
+pub const CLOSES: Spring = spring(0.49, 0.80);
+/// Which of the two one sees, the key or the card: their tones, and what is on them. It never swings.
+const GLASS: Spring = spring(0.20, 1.0);
+/// A finger that stays on the key for so long opens the card under it (seconds).
+pub const STAYS: f32 = 0.18;
+/// The first picture of its way is so many seconds on already: a touch is answered in the next picture.
+const AHEAD: f32 = 0.008;
+
+/// Something that is pushed one way for a moment and comes home by itself: to where and how it is pushed, for how long, and the spring it comes home by. Its furthest is 1.
+struct Push(f32, Spring, f32, Spring);
+/// The card on top of its way, away from the key, as it comes and as it goes; and the key, away from the card, as it takes the drop.
+const OUT_OF_IT: Push = Push(0.60, spring(0.284, 0.01), 0.094, spring(0.34, 0.70));
+const BACK_TO_IT: Push = Push(0.93, spring(0.112, 0.66), 0.081, spring(0.282, 0.92));
+const INTO_KEY: Push = Push(4.9, spring(1.40, 0.01), 0.125, spring(0.505, 0.75));
+/// That much is all of it: so much of the card's height, and never more than so many points. And of that the key is thrown so much.
+const DIPS: [(f32, f32); 2] = [(0.20, 43.0), (0.21, 45.0)];
+const THROWN: f32 = 0.37;
+
+/// The corners set off so much later than the rest, on the same spring (0.08 s for a card from the top, 0.1 s for one from the foot); and they come from so round (of the card's width), or on the way back get as round as that.
+const CORNERS_LATER: f32 = 0.092;
+const CORNERS_FROM: [f32; 2] = [0.75, 0.50];
+
+/// The card begins so wide (of its key), and lies in that. The key gets so small, and goes such a share of the way to the card's middle: there it lies in the card.
+const FIRST: f32 = 0.35;
+const LAST: f32 = 0.25;
+const ALONG: f32 = 0.25;
+/// The fastest a finger can throw it (of the way, a second).
+const FASTEST: f32 = 12.0;
+/// How softly the two run into each other (points): never more softly than so many times what the smaller one looks out of the larger.
+const JOINT: f32 = 22.0;
+const OUT: f32 = 1.6;
+
+/// Where the key has another tone than its card (`of_two_tones`: a black key and a grey card, 336 wide): what of it is left by so much of the way is nothing, by these curves as the card comes and as it goes, or it would lie on the card as a black dot; it
+/// goes a third of the way along, and holds the card by a longer neck. The skin has one tone in every picture, which turns from the one into the other in this part of the way. What is written lies about the card's middle, and is so much
+/// smaller in a body that is still round: so low a card would cut off both ends of its first and its last row. And the key is thrown by less: it stands close to the glass's edge.
+const ALL_OF_IT: (f32, [f32; 2]) = (0.66, [1.25, 0.8]);
+const THIRD: f32 = 0.34;
+const NECK: f32 = 44.0;
+const TURNS: (f32, f32) = (0.05, 0.52);
+const INSIDE: f32 = 0.14;
+const LESS: f32 = 0.14;
+
+/// Under a finger the key grows by so many points, on this spring, so much later; its light is there sooner.
+const GROWS: f32 = 14.4;
+const GROWN: Spring = spring(0.25, 0.64);
+const GROWS_LATER: f32 = 0.05;
+const LIGHT: Spring = spring(0.085, 1.0);
+
+/// A finger that pulls beyond the open card takes it along by so much of its way, across and down; the card gets longer that way, by so much for each point of it, and as much narrower. Let go it comes home by this, and passes that once.
+const CLINGS: [f32; 2] = [0.06, 0.095];
+const LONGER: f32 = 0.000_19;
+const FOLLOWS: Spring = spring(0.10, 1.0);
+const HOME: Spring = spring(0.59, 0.50);
+
+/// What is written is so far out of focus before it comes (device pixels of its own size, as far as that still tells); and it melts into the rim of a body that is still round, over so many points.
+const BLUR: f32 = 14.0;
+const MELTS: f32 = 9.0;
+/// Where a key's words go in one part of the way and come back in another (`signed`).
+type Parts = [(f32, f32); 2];
 /// The curve of the phone's own corners.
 const CURVE: f32 = 2.64;
 
@@ -101,28 +141,75 @@ impl Shape {
     }
 }
 
+/// Where a push is by now: how far, and what is left of the time it is pushed.
+#[derive(Clone, Debug, Default)]
+struct Pushed {
+    far: Motion,
+    left: f32,
+}
+impl Pushed {
+    /// It is pushed from now on, by so much of all of it.
+    fn sets_off(&mut self, by: &Push, much: f32) {
+        self.far.target = by.0 * much;
+        self.left = by.2;
+    }
+    fn step(&mut self, dt: f32, by: &Push) {
+        let (first, then) = (dt.min(self.left), (dt - self.left).max(0.0));
+        if first > 0.0 {
+            self.far.step_loose(first, &by.1, 0.0);
+            self.left -= first;
+        }
+        if self.left <= 0.0 {
+            self.far.target = 0.0;
+        }
+        if then > 0.0 && !self.rests() {
+            self.far.step_loose(then, &by.3, 0.002);
+        }
+    }
+    fn rests(&self) -> bool {
+        self.left <= 0.0 && self.far.value == 0.0 && self.far.velocity == 0.0
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Pour {
     pub key: Shape,
     pub card: Shape,
-    /// How far it is on its way, 0 to 1.
+    /// How far it is on its way, 0 to 1; and how far one sees the card's glass and no more the key's.
     way: Motion,
-    /// 0: what is written comes, 1: it leaves.
-    leaves: Motion,
-    swing: Motion,
-    /// The key itself becomes the card.
-    itself: bool,
+    glass: Motion,
+    /// How far the card is beyond its way, and how far the key is thrown.
+    dips: Pushed,
+    thrown: Pushed,
+    /// How far its corners are the card's, how long until they set off, and how round they come from (of the card's width).
+    corners: Motion,
+    wait: f32,
+    round: f32,
+    /// The key under a finger: how far it has grown, its light, and how long until it grows.
+    grown: Motion,
+    light: Motion,
+    held: f32,
+    /// How far the open card has come along with a finger that is beyond it; and that there is one.
+    clings: [Motion; 2],
+    pulled: bool,
+    /// The key has another tone than its card.
+    two_tones: bool,
     id: u64,
 }
 impl Pour {
     /// Shut: nothing of it is seen.
     pub fn new(key: Shape, card: Shape) -> Pour {
         static ALL: AtomicU64 = AtomicU64::new(1);
-        Pour { key, card, way: Motion::at(0.0), leaves: Motion::at(0.0), swing: Motion::at(0.0), itself: false, id: ALL.fetch_add(1, Ordering::Relaxed) }
+        let still = Motion::at(0.0);
+        Pour { key, card, way: still, glass: still, dips: Pushed::default(), thrown: Pushed::default(), corners: still, wait: 0.0, round: CORNERS_FROM[0], grown: still, light: still, held: 0.0, clings: [still; 2], pulled: false, two_tones: false, id: ALL.fetch_add(1, Ordering::Relaxed) }
     }
-    /// The card takes its key's own place: it is the key that becomes it, and none stays behind.
+    /// The card takes its key's own place. (Since version 29 every key becomes its card: this says nothing any more.)
     pub fn itself(self) -> Pour {
-        Pour { itself: true, ..self }
+        self
+    }
+    /// The key has another tone than its card (a black key, a grey card): the two are of one tone all the same, on their way from the one to the other.
+    pub fn of_two_tones(self) -> Pour {
+        Pour { two_tones: true, ..self }
     }
     /// The same with its key and its card somewhere else, or of another size, by now.
     pub fn placed(&self, key: Shape, card: Shape) -> Pour {
@@ -130,10 +217,14 @@ impl Pour {
     }
     /// It is so far on its way, and comes.
     pub fn put(&mut self, way: f32) {
-        self.way.set(way);
-        self.way.target = 1.0;
-        self.leaves.set(0.0);
-        self.swing.set(0.0);
+        self.rests_at(way);
+        // (its glass is there before all of it is)
+        self.glass.set((way / 0.75).min(1.0));
+        (self.way.target, self.glass.target, self.corners.target) = (1.0, 1.0, 1.0);
+    }
+    fn rests_at(&mut self, way: f32) {
+        [&mut self.way, &mut self.glass, &mut self.corners].into_iter().for_each(|m| m.set(way));
+        (self.dips, self.thrown, self.wait, self.round) = (Pushed::default(), Pushed::default(), 0.0, CORNERS_FROM[0]);
     }
     /// The same in other tones: the page it stands on may be another one by now.
     pub fn toned(&self, key: Color, card: Color) -> Pour {
@@ -141,45 +232,113 @@ impl Pour {
         (it.key.tone, it.card.tone) = (key, card);
         it
     }
+    /// A finger is on the key (`on`), or no more. It opens nothing: whoever has the key says when (`opens`: as the finger lifts, or after it has stayed for `STAYS`).
+    pub fn presses(&mut self, on: bool) {
+        let to = if on { 1.0 } else { 0.0 };
+        if self.light.target != to {
+            self.held = if on { GROWS_LATER } else { 0.0 };
+        }
+        self.light.target = to;
+    }
+    /// How far the key is lit by the finger on it.
+    pub fn lit(&self) -> f32 {
+        self.light.value.clamp(0.0, 1.0)
+    }
+    /// A finger is so far beyond the open card's edges (points, across and down). None: it is not, or has let go.
+    pub fn pulls(&mut self, by: Option<[f32; 2]>) {
+        self.pulled = by.is_some();
+        let by = by.unwrap_or_default();
+        (0..2).for_each(|k| self.clings[k].target = by[k] * CLINGS[k]);
+    }
     pub fn opens(&mut self) {
-        self.goes_to(1.0);
+        self.goes_to(1.0, 0.0);
     }
     pub fn closes(&mut self) {
-        self.goes_to(0.0);
+        self.pulls(None);
+        self.goes_to(0.0, 0.0);
     }
-    fn goes_to(&mut self, to: f32) {
-        if self.gone() {
-            // (out of its key it comes in the same way every time)
-            self.leaves.set(0.0);
+    /// The same as fast as a finger threw it: so many points a second along the way between the two middles, towards where it goes.
+    pub fn opens_at(&mut self, speed: f32) {
+        self.goes_to(1.0, speed);
+    }
+    pub fn closes_at(&mut self, speed: f32) {
+        self.pulls(None);
+        self.goes_to(0.0, -speed);
+    }
+    fn goes_to(&mut self, to: f32, speed: f32) {
+        if self.way.target != to {
+            let shut = self.way.value == 0.0 && self.way.velocity == 0.0;
+            // (its corners are as round as they are, whichever way they go on from here)
+            let ([_, _, w, h], was, card) = (self.card.at, self.round, self.card.corner);
+            let wide = h + (w - h) * self.wide();
+            self.round = CORNERS_FROM[if to > 0.0 { 0 } else { 1 }];
+            let (from, now) = (self.round * wide - card, was * wide - card);
+            let round = (now * (1.0 - self.corners.value)).min(wide / 2.0 - card);
+            if shut {
+                self.corners.set(0.0);
+            } else if from > 1.0 && self.round != was {
+                self.corners.value = 1.0 - round / from;
+                self.corners.velocity *= now / from;
+            }
+            // (it is pushed by as much as there is left of its way)
+            let left = (to - self.way.value).abs().min(1.0);
+            self.dips.sets_off(if to > 0.0 { &OUT_OF_IT } else { &BACK_TO_IT }, left);
+            if to > 0.0 { self.thrown.left = 0.0 } else { self.thrown.sets_off(&INTO_KEY, left) }
+            self.wait = if to > 0.0 { CORNERS_LATER * left } else { 0.0 };
+            (self.way.target, self.glass.target) = (to, to);
+            if speed != 0.0 {
+                let ([kx, ky], [cx, cy]) = (self.key.middle(), self.card.middle());
+                self.way.velocity += (speed / (cx - kx).hypot(cy - ky).max(20.0)).clamp(-FASTEST, FASTEST);
+            }
+            if shut {
+                self.goes_on(AHEAD);
+            }
         }
-        self.leaves.target = 1.0 - to;
-        self.way.target = if to > 0.0 || self.way.value <= 0.0 { to } else { -BEHIND };
         if super::look().is("reduce", "on") {
             self.at_once();
         }
     }
     /// It is where it goes to.
     pub fn at_once(&mut self) {
-        self.way.set(self.way.target.max(0.0));
-        self.leaves.set(self.leaves.target);
-        self.swing.set(0.0);
+        self.rests_at(self.way.target);
+        [&mut self.grown, &mut self.light].into_iter().chain(&mut self.clings).for_each(|m| m.set(m.target));
+        self.grown.set(self.light.target);
     }
     /// So many seconds on. True: that is another picture.
     pub fn step(&mut self, dt: f32) -> bool {
         let moves = self.moving();
-        self.way.step(dt, if self.goes() { &CLOSES } else { &OPENS }, 0.0008);
-        self.leaves.step(dt, &TURNS, 0.004);
-        if self.way.target < 0.0 && self.way.value <= 0.0 {
-            self.way.set(0.0);
-            self.swing.velocity = KICK;
-        }
-        if self.swing.value != 0.0 || self.swing.velocity != 0.0 {
-            self.swing.step_loose(dt, &SWINGS, 0.0015);
+        if moves {
+            self.goes_on(dt);
         }
         moves
     }
+    fn goes_on(&mut self, dt: f32) {
+        let goes = self.goes();
+        let by = if goes { &CLOSES } else { &OPENS };
+        self.way.step_loose(dt, by, 0.0006);
+        self.glass.step_loose(dt, &GLASS, 0.002);
+        self.dips.step(dt, if goes { &BACK_TO_IT } else { &OUT_OF_IT });
+        self.thrown.step(dt, &INTO_KEY);
+        let then = dt - self.wait;
+        self.wait = (self.wait - dt).max(0.0);
+        if then > 0.0 {
+            self.corners.target = self.way.target;
+            self.corners.step_loose(then, by, 0.0006);
+        }
+        self.light.step_loose(dt, &LIGHT, 0.004);
+        let then = dt - self.held;
+        self.held = (self.held - dt).max(0.0);
+        if then > 0.0 {
+            self.grown.target = self.light.target;
+            self.grown.step_loose(then, &GROWN, 0.004);
+        }
+        for m in &mut self.clings {
+            m.step_loose(dt, if self.pulled { &FOLLOWS } else { &HOME }, 0.02);
+        }
+    }
     pub fn moving(&self) -> bool {
-        self.way.value != self.way.target || self.leaves.value != self.leaves.target || self.swing.value != 0.0 || self.swing.velocity != 0.0
+        let on = |m: &Motion| m.value != m.target || m.velocity != 0.0;
+        on(&self.way) || on(&self.glass) || self.corners.value != self.way.target || on(&self.light) || self.grown.value != self.light.target || self.clings.iter().any(on) || !self.dips.rests() || !self.thrown.rests()
     }
     /// It is on its way back.
     pub fn goes(&self) -> bool {
@@ -187,86 +346,122 @@ impl Pour {
     }
     /// It is in its key again, and that is still.
     pub fn gone(&self) -> bool {
-        self.goes() && !self.moving()
+        self.goes() && self.light.target == 0.0 && !self.moving()
     }
     /// How far it is open: for the page behind it, which gets darker by that.
     pub fn far(&self) -> f32 {
         self.way.value.clamp(0.0, 1.0)
     }
-    /// How large the key is now, and the sign on it.
+    /// How large the key is now, as a part of itself.
     pub fn key_size(&self) -> f32 {
-        1.0 + self.swing.value
+        let grown = 1.0 + GROWS * self.grown.value / self.key.at[2].min(self.key.at[3]).max(1.0);
+        if self.two_tones {
+            let ((all, [comes, goes]), glass) = (ALL_OF_IT, self.glass.value.clamp(0.0, 1.0));
+            return grown * (1.0 - self.way.value.max(0.0) / all).max(0.0).powf(goes + (comes - goes) * glass);
+        }
+        grown * (1.0 - (1.0 - LAST) * self.way.value)
+    }
+    /// How far it has the card's tone and no more the key's.
+    fn turned(&self) -> f32 {
+        if self.two_tones { smooth(TURNS.0, TURNS.1, self.way.value) } else { self.glass.value.clamp(0.0, 1.0) }
+    }
+    /// All that the card goes beyond its way, away from the key: across and down.
+    fn dip(&self) -> [f32; 2] {
+        let ([kx, ky], [cx, cy], [_, _, w, h], (share, most)) = (self.key.middle(), self.card.middle(), self.card.at, DIPS[usize::from(self.goes())]);
+        if (cy - ky).abs() >= (cx - kx).abs() * 0.4 { [0.0, (cy - ky).signum() * (share * h).min(most)] } else { [(cx - kx).signum() * (share * w).min(most), 0.0] }
+    }
+    /// The key now.
+    fn key_now(&self) -> Shape {
+        let ([kx, ky], [cx, cy], [dx, dy]) = (self.key.middle(), self.card.middle(), self.dip());
+        let (size, by) = (self.key_size(), self.thrown.far.value * if self.two_tones { LESS } else { THROWN });
+        // (where it goes it lies in the card)
+        let small = self.key.at[2].min(self.key.at[3]) * LAST / 2.0 + 1.0;
+        let along = if self.two_tones { THIRD } else { (5..20).map(|n| n as f32 / 20.0).find(|a| *a >= ALONG && self.card.away(kx + (cx - kx) * a, ky + (cy - ky) * a) < -small).unwrap_or(1.0) } * self.way.value;
+        let ([w, h], x, y) = ([self.key.at[2] * size, self.key.at[3] * size], kx + (cx - kx) * along - dx * by, ky + (cy - ky) * along - dy * by);
+        Shape { at: [x - w / 2.0, y - h / 2.0, w, h], corner: self.key.corner * size, tone: self.key.tone }
+    }
+    /// The side that goes straight along its way, and that everything else about its form is measured by: its width (1), but for a card that is very low (0). A card may get lower or higher while it is open, so the one turns into the other.
+    fn wide(&self) -> f32 {
+        smooth(0.38, 0.50, self.card.at[3] / self.card.at[2].max(0.01))
     }
     /// The body now.
     pub fn body(&self) -> Shape {
-        let (k, s) = (self.way.value, self.way.value.max(0.0).powf(if self.itself { 1.0 } else { LATER }));
-        let ([kx, ky], [cx, cy]) = (self.key.middle(), self.card.middle());
+        let k = self.way.value;
         let to = |a: f32, b: f32, k: f32| a + (b - a) * k;
-        // (each side grows by the same share of itself: a tall card is no long finger half way)
-        let ([kw, kh], [cw, ch]) = ([self.key.at[2], self.key.at[3]], [self.card.at[2], self.card.at[3]]);
-        let long = |w: f32, a: f32, b: f32, c: f32, d: f32| if (b / a).ln().abs() < 0.05 { to(c, d, s) } else { c * (d / c).powf((w / a).ln() / (b / a).ln()) };
-        let (w, h) = if cw / kw >= ch / kh { let h = to(kh, ch, s); (long(h, kh, ch, kw, cw), h) } else { let w = to(kw, cw, s); (w, long(w, kw, cw, kh, ch)) };
-        // (what has a side in common with its card keeps that where it is: its middle goes as far as it grows)
-        let as_far = |now: f32, a: f32, b: f32| if self.itself && (b - a).abs() > 0.5 { (now - a) / (b - a) } else { k };
-        let (x, y) = (to(kx, cx, as_far(w, kw, cw)), to(ky, cy, as_far(h, kh, ch)));
-        let corner = to(w.min(h) / 2.0, self.card.corner, smooth(ROUND.0, ROUND.1, k));
-        let tone = crate::mix(self.key.tone, self.card.tone, smooth(TURNS_INTO.0, TURNS_INTO.1, k)) | 0xFF00_0000;
-        Shape { at: [x - w / 2.0, y - h / 2.0, w, h], corner, tone }
+        let ([kx, ky], [cx, cy], [dx, dy], [w, h]) = (self.key.middle(), self.card.middle(), self.dip(), [self.card.at[2], self.card.at[3]]);
+        // (what it would be at its full size: as high as wide at first; a card that is very low the other way round, or it would be higher on its way than it is in the end)
+        let by = self.wide();
+        let (wide, whole) = (to(h, w, by), [to(to(h, w, k), w, by), to(h, to(w, h, k), by)]);
+        let (x, y) = (to(kx, cx, k) + dx * self.dips.far.value + self.clings[0].value, to(ky, cy, k) + dy * self.dips.far.value + self.clings[1].value);
+        let round = whole[0].min(whole[1]) / 2.0;
+        let corner = to(self.round * wide, self.card.corner, self.corners.value).max(0.0).min(round);
+        let size = (to(FIRST * self.key.at[2].min(self.key.at[3]), wide, k) / wide).max(0.0);
+        // (a finger that pulls it makes it longer that way, and as much narrower: there is not more of it)
+        let longer = |k: usize| 1.0 + (self.clings[k].value / CLINGS[k]).abs() * LONGER;
+        let (wide, high) = (longer(0) / longer(1), longer(1) / longer(0));
+        let [w, h] = [whole[0] * size * wide, whole[1] * size * high];
+        Shape { at: [x - w / 2.0, y - h / 2.0, w, h], corner: corner * size, tone: crate::mix(self.key.tone, self.card.tone, self.turned()) | 0xFF00_0000 }
     }
-    /// How large what is written is: as the body; and less by as much as that is rounder than the card, so that no letter is cut by it.
+    /// All that it and its key have of the glass now, the joint of the two with them: left, top, right and lower edge. (What is drawn again has to be at least that, in this picture and in the one before it.)
+    pub fn reaches(&self) -> [f32; 4] {
+        let ([l, t, w, h], [a, b, c, d]) = (self.body().at, self.key_now().at);
+        [l.min(a), t.min(b), (l + w).max(a + c), (t + h).max(b + d)].into_iter().enumerate().map(|(n, v)| if n < 2 { v - 4.0 } else { v + 4.0 }).collect::<Vec<_>>().try_into().unwrap()
+    }
+    /// How large what is written is: as the body.
     pub fn size(&self) -> f32 {
-        let (now, all) = (self.body(), self.card);
-        let round = |s: &Shape| 2.0 * s.corner / s.at[2].min(s.at[3]);
-        let rounder = ((round(&now) - round(&all)) / (1.0 - round(&all)).max(0.05)).clamp(0.0, 1.0);
-        (now.at[2] / all.at[2]).min(now.at[3] / all.at[3]) * (1.0 - INSIDE * rounder)
+        let (body, all) = (self.body(), self.card.at);
+        let (now, round) = (body.at, |s: &Shape| 2.0 * s.corner / s.at[2].min(s.at[3]).max(0.01));
+        let rounder = if self.two_tones { ((round(&body) - round(&self.card)) / (1.0 - round(&self.card)).max(0.05)).clamp(0.0, 1.0) } else { 0.0 };
+        (1.0 - INSIDE * rounder) * (now[3] / all[3] + (now[2] / all[2] - now[3] / all[3]) * self.wide())
     }
     /// How much of it is seen, and how far out of focus it is (1: as far as it goes).
     pub fn clear(&self) -> (f32, f32) {
-        let (k, d) = (self.way.value, self.leaves.value.clamp(0.0, 1.0));
-        let both = |comes: (f32, f32), leaves: (f32, f32)| smooth(comes.0, comes.1, k) * (1.0 - d) + smooth(leaves.0, leaves.1, k) * d;
-        (both((0.20, 0.76), (0.30, 0.98)), 1.0 - both((0.28, 0.82), (0.34, 1.0)))
+        (self.far() * self.glass.value.clamp(0.0, 1.0), 1.0 - self.far())
     }
-    /// The sign of a key that itself becomes the card: where the middle of it is, how large it is, and how much of it is seen. It is on the body and goes with that, as what is written on the card does.
+    /// The key's sign: where the middle of it is, how large it is, and how much of it is seen. It is on the key and goes with that.
     pub fn sign(&self) -> ([f32; 2], f32, f32) {
-        let now = self.body();
-        (now.middle(), (now.at[2] / self.key.at[2]).min(now.at[3] / self.key.at[3]) * self.key_size(), self.signed(SIGNED))
+        // (it grows with the key under a finger, but by half as much: it is a line, and gets thicker by that)
+        let grown = 1.0 + 0.5 * GROWS * self.grown.value / self.key.at[2].min(self.key.at[3]).max(1.0);
+        (self.key_now().middle(), grown * (1.0 - (1.0 - LAST) * self.way.value).max(0.0), (1.0 - self.far()) * (1.0 - self.glass.value.clamp(0.0, 1.0)))
     }
-    /// How much of it is seen where it goes in the first of these parts of the way and comes back in the second: words of a key are read a little longer than a sign.
-    pub fn signed(&self, parts: [(f32, f32); 2]) -> f32 {
+    /// How much of a key's words is seen, which go in the first of these parts of the way and come back in the second: words are read a little longer than a sign.
+    pub fn signed(&self, parts: Parts) -> f32 {
         let [goes, comes] = parts.map(|(a, b)| 1.0 - smooth(a, b, self.way.value));
-        goes + (comes - goes) * self.leaves.value.clamp(0.0, 1.0)
+        comes + (goes - comes) * self.glass.value.clamp(0.0, 1.0)
     }
     /// It stands open and rests.
     pub fn stands(&self) -> bool {
         !self.goes() && !self.moving()
     }
 
-    /// How softly the two run into each other now (points): never more than the key looks out of the drop at its far side. As long as the one lies in the other they are one round thing already, and any softness between them would blow that
-    /// up (it did until 28 December: the key was half as large again in the first picture, and in the last one but one).
-    fn neck(&self, body: &Shape) -> f32 {
-        let ([kx, ky], [x, y]) = (self.key.middle(), body.middle());
+    /// How softly the two run into each other now (points): never more than the smaller one looks out of the larger. As long as the one lies in the other they are one round thing already, and any softness between them would blow that up.
+    fn joint(&self, key: &Shape, body: &Shape) -> f32 {
         let half = |s: &Shape| s.at[2].min(s.at[3]) / 2.0;
-        let looks_out = (x - kx).hypot(y - ky) + half(&self.key) - half(body);
-        (NECK * (1.0 - smooth(PARTS.0, PARTS.1, self.way.value.max(0.0)))).min(looks_out.max(0.0) * OUT)
+        let (small, large) = if half(key) < half(body) { (key, body) } else { (body, key) };
+        let [x, y] = small.middle();
+        (if self.two_tones { NECK } else { JOINT }).min((large.away(x, y) + half(small)).max(0.0) * OUT)
     }
 
     /// It and its key, everything `by` so many device pixels from its place. The sign of the key belongs on top of that.
     pub fn draw(&self, cv: &mut Canvas, by: [i32; 2], what: u64, write: impl FnOnce(&mut Canvas, i32, i32)) {
-        let (k, rests) = (self.way.value.max(0.0), self.stands());
-        if k <= 0.0 && !self.moving() {
+        let rests = self.stands();
+        if self.gone() {
             return;
         }
-        let (body, (seen, soft)) = (self.body(), self.clear());
-        let neck = self.neck(&body);
+        let (key_now, body, (seen, soft)) = (self.key_now(), self.body(), self.clear());
+        let joint = self.joint(&key_now, &body);
         let key_bend = if 2.0 * self.key.corner > self.key.at[2].min(self.key.at[3]) - 0.5 { 2.0 } else { CURVE };
-        let bend = 2.0 + (self.card.bend() - 2.0) * smooth(ROUND.0, ROUND.1, k);
-        let mut all = Liquid::new(if self.itself { body.part(bend, self.key_size()) } else { self.key.part(key_bend, self.key_size()) }, 0.0);
-        if k > 0.0 && !self.itself {
-            all.add(body.part(bend, 1.0).runs(neck, neck));
-        }
+        let bend = 2.0 + (self.card.bend() - 2.0) * self.corners.value.clamp(0.0, 1.0);
+        let (one, other) = ((!rests && key_now.at[2] > 0.4).then(|| key_now.part(key_bend, 1.0)), (body.at[2] > 0.4).then(|| body.part(bend, 1.0)));
+        let two = one.is_some() && other.is_some();
+        let mut all = match (one, other) {
+            (Some(key), body) => { let mut all = Liquid::new(key, 0.0); if let Some(body) = body { all.add(body.runs(joint, joint)) } all }
+            (None, Some(body)) => Liquid::new(body, 0.0),
+            _ => return,
+        };
         // (as they are on this page: in the dark, or in the tones of a look, each of the two is another one, and what lies between them lies between those)
         let [key, ground] = [self.key.tone, self.card.tone].map(|c| cv.toned(c));
-        let tone = mix_w(key, ground, (smooth(TURNS_INTO.0, TURNS_INTO.1, k) * 256.0).round() as u32);
+        let tone = mix_w(key, ground, (self.turned() * 256.0).round() as u32);
         let (carried, mut write) = (!rests && seen > 0.002, Some(write));
         KEPT.with(|kept| {
             let kept = &mut *kept.borrow_mut();
@@ -275,11 +470,13 @@ impl Pour {
             }
             // where the body is, and which place of the picture lies on a pixel of it (device pixels)
             let ([l, t, w, h], size, room) = (body.at.map(|v| v * SCALE), self.size(), self.room());
-            let (span, middle) = ((l.floor() as i32 - 1, (l + w).ceil() as i32 + 1), [(l + w / 2.0), (t + h / 2.0)]);
-            let own = [self.card.middle()[0] * SCALE - room.x0 as f32, self.card.middle()[1] * SCALE - room.y0 as f32];
-            let mut rows = Rows::new(span, middle, own, size, soft, (seen, tone, ground));
+            let span = (l.floor() as i32 - 1, (l + w).ceil() as i32 + 1);
+            let own = [self.card.at[0] * SCALE - room.x0 as f32, self.card.at[1] * SCALE - room.y0 as f32];
+            // (from its upper left corner on; or about its middle)
+            let (from, own) = if self.two_tones { ([l + w / 2.0, t + h / 2.0], [own[0] + self.card.at[2] / 2.0 * SCALE, own[1] + self.card.at[3] / 2.0 * SCALE]) } else { ([l, t], own) };
+            let mut rows = Rows::new(span, from, own, size, soft, (seen, tone, ground), body);
             let (clip, mut band) = (cv.clip(), i32::MIN);
-            let two = key != tone && !self.itself;
+            let two = two && key != tone && !self.two_tones;
             all.cells(clip.offset(-by[0], -by[1]), |x, y, cover| {
                 if band != y {
                     band = y;
@@ -305,7 +502,7 @@ impl Pour {
                         if m > 0 {
                             let c = rows.at(at, j);
                             // (between the two, along the neck, it turns from the key's tone into the body's)
-                            let c = if two { mix_w(key, c, (self.share(&body, neck / NECK, (at as f32 + 0.5) / SCALE, ((y + j) as f32 + 0.5) / SCALE) * 256.0) as u32) } else { c };
+                            let c = if two { mix_w(key, c, (share(&key_now, &body, joint / JOINT, (at as f32 + 0.5) / SCALE, ((y + j) as f32 + 0.5) / SCALE) * 256.0) as u32) } else { c };
                             *to = if m >= 256 { c } else { mix_w(*to, c, m) };
                         }
                     }
@@ -324,16 +521,14 @@ impl Pour {
         let [l, t, w, h] = self.card.at.map(|v| (v * SCALE).round() as i32);
         Rect::new(l & !1, t & !1, l + w, t + h)
     }
-    /// How much of a place is the body's in its tone: nothing on the key, wherever the body is, and more and more on the way to it; as long as a neck joins the two (`neck`, of all of it) the one runs into the other.
-    fn share(&self, body: &Shape, neck: f32, x: f32, y: f32) -> f32 {
-        smooth(0.0, 1.0, self.key.away(x, y).max(0.0) / (body.away(x, y).max(0.0) + 0.5 + 14.0 * neck))
-    }
+}
+/// How much of a place is the body's in its tone: nothing on the key, and more and more on the way to the body; as long as a neck joins the two (`neck`, of all of it) the one runs into the other.
+fn share(key: &Shape, body: &Shape, neck: f32, x: f32, y: f32) -> f32 {
+    smooth(0.0, 1.0, key.away(x, y).max(0.0) / (body.away(x, y).max(0.0) + 0.5 + 14.0 * neck))
 }
 
 /// So many copies of what is written, each half as large as the one before: the smaller it is and the farther out of focus, the smaller the one it is taken from.
 const COPIES: usize = 4;
-/// Out of focus it is taken from one that is so many times smaller than it would have to be (as powers of 2).
-const FOCUS: f32 = 2.3;
 #[derive(Default)]
 struct Copy {
     w: usize,
@@ -412,7 +607,9 @@ impl Kept {
 /// Sixteen rows of the body with what is written on it, between its two sides.
 struct Rows {
     span: (i32, i32),
-    middle: [f32; 2],
+    /// The body, a place in it (device pixels), and where that is in the picture.
+    body: Shape,
+    from: [f32; 2],
     own: [f32; 2],
     size: f32,
     /// How much of the writing is seen (256ths), the body's tone, and the one the writing stands on.
@@ -430,17 +627,19 @@ struct Rows {
     two: Vec<Color>,
 }
 impl Rows {
-    fn new(span: (i32, i32), middle: [f32; 2], own: [f32; 2], size: f32, soft: f32, (seen, tone, ground): (f32, Color, Color)) -> Rows {
+    #[allow(clippy::too_many_arguments)]
+    fn new(span: (i32, i32), from: [f32; 2], own: [f32; 2], size: f32, soft: f32, (seen, tone, ground): (f32, Color, Color), body: Shape) -> Rows {
         let seen = (seen * 256.0).round() as u32;
-        let depth = ((1.0 / size.max(0.01)).log2().max(0.0) + FOCUS * soft).min((COPIES - 1) as f32);
+        // (out of focus it is taken from a smaller copy than its size asks for)
+        let depth = (0.5 * ((1.0 / size.clamp(0.01, 1.0)).powi(2) + (BLUR * soft).powi(2)).log2()).clamp(0.0, (COPIES - 1) as f32);
         let first = (depth as usize).min(COPIES - 2);
         let second = ((depth - first as f32) * 256.0).round() as u32;
         let wide = (span.1 - span.0).max(0) as usize;
-        Rows { span, middle, own, size, seen, tone, ground, plain: mix_w(tone, ground, seen), px: vec![0; wide * CELL as usize], full: [false; CELL as usize], of: [(first, 256 - second), (first + 1, second)], across: [Vec::new(), Vec::new()], row: Vec::new(), two: Vec::new() }
+        Rows { span, body, from, own, size, seen, tone, ground, plain: mix_w(tone, ground, seen), px: vec![0; wide * CELL as usize], full: [false; CELL as usize], of: [(first, 256 - second), (first + 1, second)], across: [Vec::new(), Vec::new()], row: Vec::new(), two: Vec::new() }
     }
     /// The place of a pixel in a copy, from its first one on: which, and how far to the next (256ths).
     fn place(&self, v: f32, k: usize, copy: usize) -> (i32, u32) {
-        let at = (((v + 0.5 - self.middle[k]) / self.size + self.own[k]) / (1 << copy) as f32 - 0.5) * 256.0;
+        let at = (((v + 0.5 - self.from[k]) / self.size + self.own[k]) / (1 << copy) as f32 - 0.5) * 256.0;
         let at = at.round() as i32;
         (at >> 8, (at & 255) as u32)
     }
@@ -462,7 +661,7 @@ impl Rows {
             // one row out of each of the two copies. False: there is nothing in it
             let mut take = |n: usize, to: &mut [Color]| {
                 let ((copy, share), of) = (self.of[n], &kept.all[self.of[n].0]);
-                let at = ((((y + j as i32) as f32 + 0.5 - self.middle[1]) / self.size + self.own[1]) / (1 << copy) as f32 - 0.5) * 256.0;
+                let at = ((((y + j as i32) as f32 + 0.5 - self.from[1]) / self.size + self.own[1]) / (1 << copy) as f32 - 0.5) * 256.0;
                 let (v, f) = (at.round() as i32 >> 8, (at.round() as i32 & 255) as u32);
                 let there = |r: i32| (0..of.h as i32).contains(&r) && of.full[r as usize];
                 if share == 0 || !there(v) && !there(v + 1) {
@@ -485,6 +684,17 @@ impl Rows {
             }
             if two { mix_toward(row, &self.two, self.of[1].1) } else { blend_slice_w(row, self.ground, self.of[1].1) }
             blend_slice_w(row, self.tone, 256 - self.seen);
+            // (it melts into the rim, where that is round: how far this row of the body goes)
+            let ([l, t, w, h], r) = (self.body.at, self.body.corner);
+            let down = ((y + j as i32) as f32 + 0.5) / SCALE - t - h / 2.0;
+            let over = (down.abs() - h / 2.0 + r).clamp(0.0, r);
+            let (half, soft) = ((w / 2.0 - r + (r * r - over * over).max(0.0).sqrt()) * SCALE, MELTS * SCALE);
+            let middle = (l + w / 2.0) * SCALE - self.span.0 as f32;
+            let (a, b) = (middle - half, middle + half);
+            for x in (0..wide.min((a + soft).max(0.0) as usize)).chain(((b - soft).max(0.0) as usize).min(wide)..wide) {
+                let k = ((x as f32 + 0.5 - a).min(b - x as f32 - 0.5) / soft).clamp(0.0, 1.0);
+                row[x] = mix_w(self.plain, row[x], (k * k * (3.0 - 2.0 * k) * 256.0) as u32);
+            }
             self.full[j] = true;
         }
     }

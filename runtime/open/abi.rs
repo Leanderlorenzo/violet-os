@@ -9,6 +9,7 @@ pub const DEV_AUDIO: &str = "/dev/violet/audio";
 pub const DEV_EVENTS: &str = "/dev/violet/events";
 pub const DEV_SYS: &str = "/dev/violet/sys";
 pub const DEV_CAMERA: &str = "/dev/violet/camera";
+pub const DEV_CAMERA_STILL: &str = "/dev/violet/camera-still";
 /// The microphone: `read` returns 16 kHz s16le mono samples as they arrive.
 pub const DEV_MIC: &str = "/dev/violet/mic";
 /// Biometrics control & status (Sentinel `biometrics` cap, image apps only).
@@ -101,7 +102,7 @@ pub struct AudioRingHeader {
 
 // ---------- /dev/violet/camera ----------
 //
-// The rear camera, for the app in front.
+// The camera, for the app in front (`camera flip` in /dev/violet/sys changes to the other).
 // 1. open("/dev/violet/camera", O_RDONLY) starts the sensor (ENODEV without one).
 // 2. read(fd, buf, len) returns a CameraFrame and then the newest frame's
 //    pixels (up to len - 32 bytes), once per new frame. It blocks (or, with
@@ -109,7 +110,21 @@ pub struct AudioRingHeader {
 //    in front. poll() reports POLLIN when a new frame is ready.
 // 3. close(fd), or leaving the front, turns the camera off.
 // Frames are raw Bayer as the sensor delivers them: demosaic them yourself.
-// The Moto G Pure's Hi-1336 gives 1280 x 720 RAW8 at 30 frames per second.
+// The Moto G Pure's Hi-1336 gives 1280 x 720 RAW8 at 30 frames per second. The
+// Moto G Play 2024 gives previews of half its sensors' width and height, in
+// which a 2 x 2 cell is one 4 x 4 block of the sensor: 2040 x 1536 (rear) and
+// 1632 x 1224 (front) RAW8 at up to 30 frames per second.
+//
+// In /dev/violet/sys, for the app in front:
+//   camera status      facing, exposure (us), gain (x 256) and looks (below)
+//   camera look X Y    exposure and focus go by this place, in 1024ths of the frame
+//                      as the sensor lies; without X and Y by the middle again.
+//                      looks=0 it is getting sharp and light, 1 it is, 2 the middle
+//                      counts (also once the picture has become another one)
+//   camera lighter N   so many eighths of a stop lighter there (-16..16)
+//   camera flip        the other camera
+// While the camera is on, a key of the volume is a shutter: the app hears
+// EVENT_KEY_DOWN with KEY_VOL_UP, and the volume stays as it was.
 
 pub const CAMERA_MAGIC: u32 = 0x3146_4356; // "VCF1"
 pub const CAMERA_RAW8: u32 = 1; // one byte per pixel
@@ -131,6 +146,38 @@ pub struct CameraFrame {
     pub sensor: u32,   // the sensor's ID, e.g. 0x1336
     pub state: u32,    // low byte CAMERA_STREAMING or CAMERA_FAILED, error code
                        // above it; CAMERA_TORN if the frame changed while copied
+}
+
+// ---------- /dev/violet/camera-still ----------
+//
+// One frame of the sensor's full size, while /dev/violet/camera streams.
+// 1. open("/dev/violet/camera-still", O_RDONLY) asks for the next frame that
+//    suits: exposure and focus have settled, or two seconds have passed. EBUSY
+//    while another one is open, EAGAIN while the app is not in front.
+// 2. read(fd, buf, len) returns first a CameraStill, then the pixels, in as many
+//    reads as it takes (each may return less than asked), then 0. It blocks (or,
+//    with O_NONBLOCK, returns EAGAIN) until the frame is there; poll() reports
+//    POLLIN then. EIO: the camera was turned off first, or it has no stills (the
+//    Moto G Pure); keep a frame of /dev/violet/camera instead.
+// 3. close(fd) gives the frame's memory back. The preview goes on meanwhile.
+
+pub const CAMERA_STILL_MAGIC: u32 = 0x3153_4356; // "VCS1"
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct CameraStill {
+    pub magic: u32, // CAMERA_STILL_MAGIC
+    pub bytes: u32, // of pixels after this header
+    pub width: u32,
+    pub height: u32,
+    pub stride: u32,
+    pub format: u32, // as CameraFrame's; black is 64 of 1023
+    pub sensor: u32,
+    pub exposure_us: u32, // the shutter
+    pub gain: u32,        // analogue, x 256
+    pub lens: u32,        // the lens driver's position
+    pub facing: u32,      // 0 the rear camera, 1 the front
+    pub reserved: [u32; 5],
 }
 
 // ---------- /dev/violet/events ----------

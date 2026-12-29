@@ -58,6 +58,23 @@ CACHED = {
 }
 
 
+def vulkan_game_fixtures():
+    """Load the reviewed GPU command buffers shipped with this board."""
+    for name, digest in (
+        ("neon", "ae4cd0b94a9bc3ec545ae049cc22dedef25e1de97b0b61c77b694afbd0c7fb12"),
+        ("prism", "8c46b0c0b2f3ccd67cffed690fb266cdc9943df9d6cc7bef7ef8b61dc3c14a66"),
+        ("moon", "04a02ac63958a421502cdc7b899eff11f82689988fdaf3e7eb8f25117c8dcb4b"),
+        ("sunset", "0483e32e8d874fcfb6f6a19910d028a469c50d6b360860c16739f3b2d2de4ae8"),
+    ):
+        source = HERE / "vulkan" / f"{name}.fixed"
+        if not source.is_file():
+            raise SystemExit(f"Missing Vulkan fixture {source}. Restore it from Git.")
+        fixture = source.read_bytes()
+        if hashlib.sha256(fixture).hexdigest() != digest:
+            raise SystemExit(f"Unexpected Vulkan fixture {source}. Restore it from Git.")
+        yield name, fixture
+
+
 def daily_inputs(args):
     """Fill the daily image's inputs from the shared cache; exit if any is missing."""
     cache = firmware_cache()
@@ -430,6 +447,22 @@ def usb_test_defines(environ):
     return ["-DFOGONA_USB_TEST_PROMPTS"]
 
 
+def camera_parts_left_out(environ):
+    """VIOLET_CAMERA_WITHOUT=memory, map or memory,map: a trial image without that part of Camera's
+    start, to find which one a phone does not come up with. "memory": the supervisor maps no raw
+    frames (fogona_camera_raw). "map": the loader leaves TFE0 (SID 0x400) without a table
+    (fogona_camera_map). The Camera app must not be opened in such an image: with no raw frames its
+    service faults, and with no table no frame arrives."""
+    parts = {p for p in environ.get("VIOLET_CAMERA_WITHOUT", "").replace(" ", "").split(",") if p}
+    if parts - {"memory", "map"}:
+        raise SystemExit(f"VIOLET_CAMERA_WITHOUT is memory, map or both, not {', '.join(sorted(parts))}.")
+    if parts and environ.get("VIOLET_RELEASE") == "1":
+        raise SystemExit("VIOLET_CAMERA_WITHOUT is for trial images. A release never has it.")
+    if parts:
+        print(f"TRIAL IMAGE: without Camera's {' and '.join(sorted(parts))}. Do not open Camera in it.")
+    return parts
+
+
 def build(out, timeout_sec=0, skip_initfs=False, wlan_firmware=None, audio_firmware=None, speaker_acdb=None, speaker_profile=None, audio_bench=False, cores=8, fp_probe=False, fp_service=False, fp_radio_raw=None, gpu_firmware=None, gpu_zap_dir=None, ipa_firmware=None, firmware_source="ufs", allow_any_signed_modem=True, initfs_layout="auto", bt_firmware=None):
     pkg = packages_build()
     pkg.refuse_diagnostics(os.environ)
@@ -479,6 +512,7 @@ def build(out, timeout_sec=0, skip_initfs=False, wlan_firmware=None, audio_firmw
     if rate_diag and (not play or os.environ.get("VIOLET_RELEASE") != "0"):
         raise SystemExit("GPU rate diagnostics require an opt-in Vulkan development image")
     usb_test = usb_test_defines(os.environ)
+    camera_without = camera_parts_left_out(os.environ)
     usb_host = os.environ.get("VIOLET_FOGONA_USB_HOST") == "1"
     if usb_host:
         if os.environ.get("VIOLET_RELEASE") != "0" or timeout_sec <= 0 or usb_test:
@@ -540,6 +574,7 @@ def build(out, timeout_sec=0, skip_initfs=False, wlan_firmware=None, audio_firmw
         *(["-DFOGONA_GPU_VOTE_RELEASE"] if vote_release else []),
         *([f"-DFOGONA_GPU_TRIP_REHEARSAL={trip}"] if governor and trip else []),
         *(["-DFOGONA_USB_HOST"] if usb_host else []),
+        *(["-DFOGONA_CAMERA_NO_RAW"] if "memory" in camera_without else []),
     ]
 
     def run(cmd, **kwargs):
@@ -906,20 +941,7 @@ def build(out, timeout_sec=0, skip_initfs=False, wlan_firmware=None, audio_firmw
             gpu_inc += (f'.balign 16\n.global vk_{name},vk_{name}_end\n'
                         f'vk_{name}: .incbin "{fixtures}/{name}.fixed"\nvk_{name}_end:\n')
     if play:
-        for name, path, digest in [
-            ("neon", "vulkan-template/neon.fixed", "ae4cd0b94a9bc3ec545ae049cc22dedef25e1de97b0b61c77b694afbd0c7fb12"),
-            ("prism", "vulkan-multi/prism-bounce/game.fixed", "8c46b0c0b2f3ccd67cffed690fb266cdc9943df9d6cc7bef7ef8b61dc3c14a66"),
-            ("moon", "vulkan-multi/moon-lander-vk/game.fixed", "04a02ac63958a421502cdc7b899eff11f82689988fdaf3e7eb8f25117c8dcb4b"),
-            ("sunset", "vulkan-sunset/sunset-prism/game.fixed", "0483e32e8d874fcfb6f6a19910d028a469c50d6b360860c16739f3b2d2de4ae8"),
-        ]:
-            source = REPO / "build" / path
-            if not source.is_file():
-                source = firmware_cache().parent / path
-            if not source.is_file():
-                raise SystemExit(f"Missing Vulkan fixture {path} in the local or shared build directory.")
-            fixture = source.read_bytes()
-            if hashlib.sha256(fixture).hexdigest() != digest:
-                raise SystemExit(f"Unexpected Turnip game fixture {name}")
+        for name, fixture in vulkan_game_fixtures():
             # Embed checked bytes without reopening the recorder output during assembly.
             gpu_inc += f'.balign 16\n.global vk_{name},vk_{name}_end\nvk_{name}:\n'
             for off in range(0, len(fixture), 32):
@@ -1017,7 +1039,7 @@ def build(out, timeout_sec=0, skip_initfs=False, wlan_firmware=None, audio_firmw
             run(loader_flags + ["-c", HERE / "loader/modem_smem.c", "-o", "loader-audio-smem.o"])
             loader_objects.append("loader-audio-smem.o")
         if speaker_acdb is not None:
-            run([rustc, *(["--cfg", "daily_audio"] if daily_audio else []), *(["--cfg", "fogona_music"] if speaker_profile else []),
+            run([rustc, *(["--cfg", "daily_audio"] if daily_audio else []), *(["--cfg", "camera_unmapped"] if "map" in camera_without else []), *(["--cfg", "fogona_music"] if speaker_profile else []),
                  "--target", "aarch64-unknown-none", "--edition=2021", "--crate-type=lib",
                  "--emit=obj", "--cfg", "fogona_speaker", "-Copt-level=s", "-Cpanic=abort", "-Ctarget-feature=+strict-align,-neon",
                  HERE / "loader/speaker.rs", "-o", "loader-speaker.o"])

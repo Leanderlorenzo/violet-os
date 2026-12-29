@@ -7,6 +7,7 @@ use crate::{
     fog::Haze,
     glass::PLACE,
     motion_draw::Flat,
+    pane,
     toplayer::{lay_over, lighten, step_back, Place},
 };
 use violet::{Color, Rect};
@@ -21,6 +22,8 @@ pub struct Whole {
     behind: [Rect; 2],
     place: Place,
     haze: Option<Haze>,
+    /// What is seen through a piece of glass (scanout.rs `PANE`).
+    pane: pane::Page,
     /// The page under it, and how often that drew itself; and the page alone, without the phone's own line, which is in that picture but is not the page's: only this goes out of focus.
     pub page: Vec<Color>,
     alone: Vec<Color>,
@@ -33,7 +36,7 @@ pub struct Whole {
 
 impl Whole {
     pub fn new(page: &[Color]) -> Self {
-        Whole { edge: [vec![0; W * H], vec![0; W * H]], back: 0, behind: [NONE; 2], place: Place::default(), haze: None, page: page.to_vec(), alone: alone(page), drew: 1, screen: page.to_vec(), finger: None }
+        Whole { edge: [vec![0; W * H], vec![0; W * H]], back: 0, behind: [NONE; 2], place: Place::default(), haze: None, pane: pane::Page::default(), page: page.to_vec(), alone: alone(page), drew: 1, screen: page.to_vec(), finger: None }
     }
 
     /// A frame of the edge (glass.rs `show`): what of it is another than in the last one, its words, and how it is painted.
@@ -46,7 +49,7 @@ impl Whole {
             paint(&mut self.edge[self.back], all);
         }
         let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
-        let was = std::mem::replace(&mut self.place, Place::read(&bytes).expect("seventeen words"));
+        let was = std::mem::replace(&mut self.place, Place::read(&bytes).expect("all of its words"));
         if self.place.fog.is_some() {
             self.haze.get_or_insert_with(Haze::default).reads(&Flat { px: &self.alone, w: W }, (1, self.drew));
         } else if was.fog.is_some() {
@@ -67,13 +70,27 @@ impl Whole {
         px(&mut self.page);
         self.alone = alone(&self.page);
         self.drew += 1;
-        self.compose([r.x0 as u32, r.y0 as u32, r.x1 as u32, r.y1 as u32], self.back ^ 1);
+        // (device.rs `present`: what is seen of it through a piece of glass is laid with it)
+        let r = [r.x0 as u32, r.y0 as u32, r.x1 as u32, r.y1 as u32];
+        self.compose(self.place.pane.map_or(r, |p| p.with(r)), self.back ^ 1);
     }
 
     fn compose(&mut self, [x0, y0, x1, y1]: [u32; 4], shown: usize) {
+        // (as the writer of the frame leaves it: only what it writes is the page's, and nothing beside that may be looked at)
+        let under = self.place.pane.map(|p| {
+            let mut px = vec![0xFFFF_00FF; W * H];
+            for y in y0.min(H as u32) as usize..y1.min(H as u32) as usize {
+                px[y * W + x0 as usize..y * W + x1.min(W as u32) as usize].copy_from_slice(&self.page[y * W + x0 as usize..y * W + x1.min(W as u32) as usize]);
+            }
+            self.pane.lay(&p, &mut px, [x0, y0, x1.min(W as u32), y1.min(H as u32)]);
+            px
+        });
+        if under.is_none() {
+            self.pane = pane::Page::default();
+        }
         let (x0, x1) = (x0.min(W as u32) as usize, x1.min(W as u32) as usize);
         for y in y0..y1.min(H as u32) {
-            let mut row = self.row(y as usize, shown);
+            let mut row = self.row(y as usize, shown, under.as_deref());
             let at = y as usize * W;
             if x0 < x1 {
                 self.screen[at + x0..at + x1].copy_from_slice(&row.as_mut_slice()[x0..x1]);
@@ -81,8 +98,8 @@ impl Whole {
         }
     }
     /// One row, put together from nothing.
-    fn row(&mut self, y: usize, shown: usize) -> Vec<Color> {
-        let mut row = self.page[y * W..(y + 1) * W].to_vec();
+    fn row(&mut self, y: usize, shown: usize, under: Option<&[Color]>) -> Vec<Color> {
+        let mut row = under.unwrap_or(&self.page)[y * W..(y + 1) * W].to_vec();
         let p = &self.place;
         steps_aside(&mut row, y, u32::from(p.band), self.page[80 * W + 2]);
         let mut lighter = p.lighter;
@@ -106,8 +123,13 @@ impl Whole {
     /// with every step of that.)
     pub fn left_over(&mut self) -> Vec<usize> {
         let shown = self.back ^ 1;
+        let under = self.place.pane.map(|p| {
+            let mut px = self.page.clone();
+            pane::Page::default().lay(&p, &mut px, [0, 0, W as u32, H as u32]);
+            px
+        });
         (0..H).filter(|&y| {
-            let row = self.row(y, shown);
+            let row = self.row(y, shown, under.as_deref());
             self.screen[y * W..(y + 1) * W].iter().zip(&row).any(|(a, b)| (a | 0xff00_0000) != *b)
         }).collect()
     }

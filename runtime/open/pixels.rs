@@ -72,6 +72,23 @@ unsafe fn mean_one(sums: *mut u16, come: u32, go: u32, r: i16) -> u32 {
     px
 }
 
+/// What is seen at a pixel of a piece of glass (pane.rs) with `under` behind it: `m` says where it looks in a picture `w` wide, in sixteenths of a pixel (13 bits, then 12), and how much of the pixel is glass (7). Each of the picture's own is `1 << shift` sixteenths wide.
+/// `last`: the last of them that has one beside and one under it; whatever `m` says, it does not look further.
+#[inline(always)]
+fn seen(under: u32, m: u32, w: usize, shift: u32, last: usize, at: impl Fn(usize) -> u32) -> u32 {
+    let half = (1u32 << shift >> 1) - 8;
+    let (x, y) = ((m >> 19).saturating_sub(half), (m >> 7 & 0xfff).saturating_sub(half));
+    let i = ((y >> shift) as usize * w + (x >> shift) as usize).min(last);
+    let part = |v: u32| (v & ((1 << shift) - 1)) << (7 - shift);
+    let line = |p: u32, q: u32, f: u32| {
+        let of = |mask: u32| ((p & mask) * (128 - f) + (q & mask) * f >> 7) & mask;
+        of(0x00ff_00ff) | of(0x0000_ff00)
+    };
+    let there = m & 127;
+    let is = line(line(at(i), at(i + 1), part(x)), line(at(i + w), at(i + w + 1), part(x)), part(y));
+    0xff00_0000 | line(under, is, there + (there >> 6))
+}
+
 /// Pixel by pixel.
 #[cfg(not(pixels_alone))]
 #[cfg_attr(pixels_apart, allow(dead_code))]
@@ -81,6 +98,13 @@ pub mod scalar {
     pub fn copy(dst: &mut [u32], src: &[u32]) {
         let n = dst.len().min(src.len());
         dst[..n].copy_from_slice(&src[..n]);
+    }
+    /// Each pixel as it is seen through glass (`seen`), by the list `map`.
+    pub fn through(px: &mut [u32], from: &[u32], w: usize, map: &[u32], shift: u32) {
+        let Some(last) = from.len().checked_sub(w + 2) else { return };
+        for (p, m) in px.iter_mut().zip(map) {
+            *p = seen(*p, *m, w, shift, last, |i| from[i]);
+        }
     }
     pub fn fill(dst: &mut [u32], c: u32) {
         for p in dst.iter_mut() {
@@ -221,6 +245,13 @@ mod neon {
         // (volatile: or the compiler makes a call to memcpy of three pixels)
         for i in 0..n % 4 {
             d.add(i).write_volatile(*s.add(i));
+        }
+    }
+
+    #[cfg_attr(pixels_alone, export_name = "px_through")]
+    pub unsafe extern "C" fn through(px: *mut u32, from: *const u32, last: usize, w: usize, map: *const u32, shift: u32, n: usize) {
+        for i in 0..n {
+            *px.add(i) = seen(*px.add(i), *map.add(i), w, shift, last, |i| *from.add(i));
         }
     }
 
@@ -524,6 +555,8 @@ mod neon {
     extern "C" {
         #[link_name = "px_copy"]
         pub fn copy(d: *mut u32, s: *const u32, n: usize);
+        #[link_name = "px_through"]
+        pub fn through(px: *mut u32, from: *const u32, last: usize, w: usize, map: *const u32, shift: u32, n: usize);
         #[link_name = "px_fill"]
         pub fn fill(d: *mut u32, n: usize, c: u32);
         #[link_name = "px_toward"]
@@ -571,6 +604,12 @@ mod fast {
     pub fn copy(dst: &mut [u32], src: &[u32]) {
         // SAFETY: as many as both have.
         unsafe { neon::copy(dst.as_mut_ptr(), src.as_ptr(), dst.len().min(src.len())) }
+    }
+    /// Each pixel as it is seen through glass: where it looks in `from`, a picture `w` wide, is written in `map` (`super::seen`).
+    pub fn through(px: &mut [u32], from: &[u32], w: usize, map: &[u32], shift: u32) {
+        let Some(last) = from.len().checked_sub(w + 2) else { return };
+        // SAFETY: as many as both have, and nothing beyond `last`, which has one beside it and two under it.
+        unsafe { neon::through(px.as_mut_ptr(), from.as_ptr(), last, w, map.as_ptr(), shift, px.len().min(map.len())) }
     }
     pub fn fill(dst: &mut [u32], c: u32) {
         // SAFETY: all of `dst`.

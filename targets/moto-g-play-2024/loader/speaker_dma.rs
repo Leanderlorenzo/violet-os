@@ -256,10 +256,17 @@ unsafe fn smmu_program_cb(bank: usize, l1: usize) -> bool {
     true
 }
 
-/// Map 4 MiB camera DMA buffer (0xf0400000..0xf07fffff) at IOVA 0x20000000 for TFE0 (SMMU SID 0x400).
+/// Camera's raw frames (fogona_supervisor.h FG_PA_CAMERA_RAW): three buffers of 16 MiB.
+const CAMERA_RAW: u64 = 0xb000_0000;
+const CAMERA_RAW_BLOCKS: usize = 24; // of 2 MiB
+
+/// Map the camera's raw frames, and nothing else, at IOVA 0x20000000 for TFE0 (SMMU SID 0x400).
 #[cfg(daily_audio)]
 #[no_mangle]
 pub extern "C" fn fogona_camera_map() -> u32 {
+    if cfg!(camera_unmapped) {
+        return 0; // a trial image: build.py camera_parts_left_out
+    }
     let mut slots = [0usize; 1];
     let Some(bank) = smmu_find_cb_and_slots(&[0x400], &mut slots) else {
         return 0;
@@ -273,11 +280,11 @@ pub extern "C" fn fogona_camera_map() -> u32 {
                 (base as *mut u64).add(i).write_volatile(0);
             }
         }
-        // L1[0] -> L2 table; L2[0x100..0x105] = 6 x 2 MiB blocks (12 MiB) at IOVA 0x2000_0000 -> PA 0xf040_0000..0xf0ff_ffff (RW, XN, uncached).
+        // L1[0] -> L2 table; L2[0x100..0x117] = 2 MiB blocks at IOVA 0x2000_0000 (RW, XN, uncached).
         (tables[0] as *mut u64).write_volatile(tables[1] as u64 | 3);
         let iova_l2 = (0x2000_0000usize >> 21) & 511; // 256
-        for b in 0..6usize {
-            let pa = 0xf040_0000u64 + (b as u64) * 0x0020_0000;
+        for b in 0..CAMERA_RAW_BLOCKS {
+            let pa = CAMERA_RAW + (b as u64) * 0x0020_0000;
             // Level-2 2 MiB block descriptor (bits [1:0] = 0b01), AF=1, SH=3, AP=01 (RW), XN=3, AttrIdx=0 (MAIR 0x44 non-cacheable).
             (tables[1] as *mut u64)
                 .add(iova_l2 + b)

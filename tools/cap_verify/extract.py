@@ -1374,9 +1374,9 @@ class FogonaExtractor:
             tags.add("gpu_dram")
         if overlaps("FG_PA_GPU_HANDOFF", PAGE_SIZE):
             tags.add("gpu_handoff")
-        if overlaps("FG_PA_CAMERA", 0x00400000):
+        if overlaps("FG_PA_CAMERA", self.env.get("FG_CAMERA_PREVIEW_BYTES", 0x00400000)):
             tags.add("camera_frame")
-        if 0xF0400000 <= pa < 0xF1000000:
+        if overlaps("FG_PA_CAMERA_RAW", self.env.get("FG_CAMERA_RAW_BYTES", 0)):
             tags.add("camera_dma")
         if overlaps("FG_PA_APPS", 0x06000000):
             tags.add("apps_initfs")
@@ -1986,7 +1986,7 @@ class FogonaExtractor:
                 self._exec_stmt(stmt.body, li, locals_cap, locals_task, locals_rights, locals_row, context_tag=context_tag)
                 return
 
-            # Check if this loop maps a contiguous physical range (e.g. FG_PA_APPS 6x16M, FG_PA_FB 71x64K, GPU DRAM 0x40000/0x200000/0x1000000/0x3000000, Camera DMA 12M)
+            # Check if this loop maps a contiguous physical range (e.g. FG_PA_APPS 6x16M, FG_PA_FB 71x64K, GPU DRAM 0x40000/0x200000/0x1000000/0x3000000, Camera's raw frames 48M)
             # We run every iteration if <= 100 iterations (fast and exact — and preserves exact PA matching like FG_PA_GPU_HANDOFF!).
             count = (end_val - start_val + step_val - 1) // step_val if step_val > 0 else 0
             if count > 128:
@@ -2487,6 +2487,10 @@ class FogonaExtractor:
 
         if fn == "fogona_display_map":
             self._run_fogona_display_map()
+            return
+
+        if fn == "fogona_camera_raw":
+            self._run_function("fogona_supervisor.h", "fogona_camera_raw")
             return
 
         if fn == "timekeeper_start":
@@ -3365,7 +3369,6 @@ class FogonaExtractor:
         prev_file = self.current_file
         self.current_file = self._rel_label(self.fogona_header_path)
         src_cam = f"{self._rel_label(self.supervisor_path)}:camera_frames"
-        fb = extract_function_body(self.sources_pp["fogona_supervisor.h"], "fogona_camera_frame")
         open_rights = Rights.READ
         sup_fb = extract_function_body(self.sources_pp["supervisor.c"], "camera_frames")
         if sup_fb:
@@ -3377,7 +3380,7 @@ class FogonaExtractor:
             step = 1 << frame_bits
             cam_pid = self.env["CAMERA"]
             open_pid = self.env["OPEN_RT"]
-            for off in range(0, 0x400000, step):
+            for off in range(0, self.env["FG_CAMERA_PREVIEW_BYTES"], step):
                 pa = self.env["FG_PA_CAMERA"] + off
                 oid = self._get_or_create_pa_object(
                     pa,
@@ -3391,24 +3394,6 @@ class FogonaExtractor:
                 fh = CapHandle(oid, Rights.ALL)
                 self._op_map_page(cam_pid, fh, 0x0B000000 + off, Rights.ALL, cached=True, executable=False, source=src_cam)
                 self._op_map_page(open_pid, fh, 0x0B000000 + off, open_rights, cached=True, executable=False, source=src_cam)
-            # 12 MiB TFE0 RDI0 DMA target (6 x 2 MiB) exclusively in CAMERA + CSpace slots 8..13
-            if fb is not None:
-                dma_src = f"{self.current_file}:{fb[2]}"
-                for idx in range(6):
-                    d_off = idx * step
-                    pa = self.env["FG_PA_CAMERA"] + 0x400000 + d_off
-                    oid = self._get_or_create_pa_object(
-                        pa,
-                        step,
-                        kind=ObjectKind.FRAME,
-                        name=f"camera_dma[{idx}]@{pa:#x} (2 MiB)",
-                        owner="CAMERA",
-                        source=dma_src,
-                        extra_tags=("camera_dma",),
-                    )
-                    dh = CapHandle(oid, Rights.ALL)
-                    self._op_map_page(cam_pid, dh, 0x0B400000 + d_off, Rights.ALL, cached=True, executable=False, source=dma_src)
-                    self.graph.add_edge(CapEdge("CAMERA", oid, Rights.ALL, "cnode_copy", slot=8 + idx, source=dma_src))
         finally:
             self.current_file = prev_file
 

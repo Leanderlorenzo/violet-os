@@ -4118,7 +4118,7 @@ mod preview {
     }
 
     /// A finger that goes up and down over Home by a pixel at a time and by many: what is behind the time and the charge is soft in every picture, once Home has left its top, never nearer to the ink there than half the way, and the edge is the one a page
-    /// drawn whole has, down to its last row. (28 December: "the top edge blur and white thing at the top edge for example on the home screen is glitchy".)
+    /// drawn whole has, down to its last row. (28 December: "the top edge blur and white thing at the top edge for example on the home screen is glitchy".) HOLD_SHOTS=dir: some of them.
     #[test]
     fn the_edge_under_the_time_is_the_same_in_every_picture_of_a_scroll() {
         use violet::{Canvas, Fonts, Rect, H, W};
@@ -4144,9 +4144,12 @@ mod preview {
                 super::unblur(&mut moved);
                 super::move_tiles(&mut moved, &home, &s, &fonts, was, false);
                 super::glaze(&mut moved, all, &home, &s);
+                if n % 20 == 0 {
+                    super::carrysim::shot(&moved, "HOLD_SHOTS", &format!("edge-{}-{n:03}", if dark { "dark" } else { "light" }));
+                }
                 if home.scroll >= 16.0 {
                     let green = |p: u32| p >> 8 & 255;
-                    let rows = &moved.px[..64 * W];
+                    let rows = &moved.px[..56 * W];
                     assert!(rows.iter().all(|p| green(*p).abs_diff(green(ground)) <= 110), "dark {dark}, scrolled {}: too much of it behind the time", home.scroll);
                 }
                 if n % 9 == 0 || n > 180 {

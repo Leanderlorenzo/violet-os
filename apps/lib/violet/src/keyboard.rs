@@ -996,7 +996,8 @@ impl Keyboard {
             self.menu_goes();
         }
         let down = self.drop();
-        if let Some(menu) = self.choose.as_mut() {
+        // (while it is on its way back somebody types on: only its own key is still its)
+        if let Some(menu) = self.choose.as_mut().filter(|m| m.menu.has(kind, x as f32 / fp::SCALE, y as f32 / fp::SCALE - down)) {
             if let Some(act) = menu.touch(kind, x as f32 / fp::SCALE, y as f32 / fp::SCALE - down) {
                 self.chosen(act);
             }
@@ -1145,11 +1146,11 @@ impl Keyboard {
         out
     }
 
-    /// One of the signs under the keys is touched: its menu opens at once, under the same finger.
+    /// One of the signs under the keys is touched: it is lit, and its menu opens as that finger lifts, or under it once it has stayed (../faceplate/menu.rs).
     fn chooses(&mut self, of: Key, now: Instant) {
         self.cancel();
         let f = self.typeface.get_or_init(Typography::load);
-        self.choose = Some(Box::new(choose::Choose::open(of, self.emoji_allowed(), self.page, f, now)));
+        self.choose = Some(Box::new(choose::Choose::new(of, self.emoji_allowed(), self.page, f, now)));
         self.pressed = Some(of);
     }
     fn chosen(&mut self, act: choose::Act) {
@@ -1379,7 +1380,9 @@ impl Keyboard {
 
     /// The globe and the small keyboard, `drop` below their place; `bare` of them has gone, as of the letters.
     fn draw_signs(&self, c: &mut Canvas, drop: f32, tones: &Tray, bare: f32) {
-        for (key, ..) in signs() {
+        // (the one whose key has become a card is on that: `draw_menu`)
+        let away = self.choose.as_ref().filter(|m| !m.menu.gone()).map(|m| m.of);
+        for (key, ..) in signs().into_iter().filter(|s| Some(s.0) != away) {
             sign_of(key).lay(c, [0.0, fp::px(drop) as f32], 1.0, crate::mix(tones.tone, tones.ink, 1.0 - bare) | 0xFF00_0000);
         }
     }
@@ -1395,7 +1398,7 @@ impl Keyboard {
     }
 
     fn face(&self) -> Face {
-        Face(self.page, self.shift, self.pressed, self.shown.map(|s| s.0), [self.bare.value, self.sunk.value, self.choose.as_ref().map_or(0.0, |m| m.menu.far())], self.row.as_ref().map_or(0, |r| r.turn), [self.offers.as_ref().map(|o| o.at), self.choose.as_ref().and_then(|m| m.menu.at()).or(self.uncovers.get().then_some(usize::MAX))])
+        Face(self.page, self.shift, self.pressed, self.shown.map(|s| s.0), [self.bare.value, self.sunk.value, self.choose.as_ref().map_or(0.0, |m| m.menu.far())], self.choose.as_ref().map_or(0, |m| m.menu.turn()) + self.row.as_ref().map_or(0, |r| r.turn), [self.offers.as_ref().map(|o| o.at), self.choose.as_ref().and_then(|m| m.menu.at()).or(self.uncovers.get().then_some(usize::MAX))])
     }
     /// It looks as it did in its last picture: an application need not make another one of it. (A finger that rests on a key is told of a hundred times a second, and nothing of it is to be seen. One that
     /// draws each time has soon more to draw than time, and the key stays pressed long after the finger has gone.)
@@ -1609,11 +1612,17 @@ impl Keyboard {
         let (f, down) = (self.typeface.get_or_init(Typography::load), fp::snap(self.drop()));
         let shift = c.shift_by(fp::px(down));
         let night = c.is_dark();
-        // (its sign stands on it as it always does: at its place, in all of its ink)
+        // (its sign goes with its key, which is the card meanwhile, and is itself again when that is back)
         let draw = |c: &mut Canvas| {
+            // (under a finger its key is lit: in the tone of a row one is on)
             let (tones, down) = (choose::tones(dark || night), fp::px(down));
+            let tones = fp::menu::Tones { key: crate::mix(tones.key, tones.row, menu.menu.lit()) | 0xFF00_0000, ..tones };
             menu.menu.draw(c, f, down, &tones);
-            sign_of(menu.of).lay(c, [0.0, down as f32], 1.0, tones.ink);
+            let ((at, size, seen), Some(&(_, x, y, w, h))) = (menu.menu.pour().sign(), signs().iter().find(|s| s.0 == menu.of)) else { return };
+            let rests = [x + w / 2.0, y + h / 2.0];
+            if seen > 0.003 {
+                sign_of(menu.of).lay_sized(c, rests.map(|v| v * fp::SCALE), size, [(at[0] - rests[0]) * fp::SCALE, (at[1] - rests[1]) * fp::SCALE + down as f32], seen, tones.ink);
+            }
         };
         if night && !dark { c.as_it_is(draw) } else { draw(c) }
         c.set_shift_y(shift);

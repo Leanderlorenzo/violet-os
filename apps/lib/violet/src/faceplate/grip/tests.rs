@@ -19,6 +19,35 @@ fn a_finger_is_answered_in_the_same_picture() {
     assert!(g.bulge()[0] < s.out[0] && g.bulge()[0] > 1.3, "the corner goes after it");
     assert!(g.scale() < 0.992);
 }
+/// Round every corner the handle is as long, as thick and as heavy, one line from end to end: round a tile's of 20 a quarter of a round, round one of 15 it goes on along both sides. (GRIP_SHOT=FILE: three of them, large.)
+#[test]
+fn it_is_as_long_round_a_small_corner() {
+    let mut sheet = Vec::new();
+    let mut much = Vec::new();
+    for r in [13.75f32, 8.75, 6.0] {
+        for side in [1.0f32, -1.0] {
+            let mut cv = Canvas::new(140, 140);
+            cv.fill(cv.bounds(), 0xFF00_0000);
+            let at = if side > 0.0 { [40.0, 40.0] } else { [100.0, 40.0] };
+            Grip::default().draw(&mut cv, at, r * 2.0, 2.0, side, (0xFFFF_FFFF, 0xFFFF_FFFF), 1.0);
+            much.push(cv.px.iter().map(|p| (p & 255) as f32 / 255.0).sum::<f32>());
+            // (nothing of it nearer to the corner's centre than its line, and both ends as far from the corner)
+            let lit: Vec<(f32, f32)> = (0..140 * 140).filter(|i| cv.px[*i] & 255 > 128).map(|i| (((i % 140) as f32 + 0.5 - at[0]) * side, (i / 140) as f32 + 0.5 - at[1])).collect();
+            assert!(lit.iter().all(|(x, y)| x.max(*y) <= 2.0 * r + 3.0 && (x.max(0.0)).hypot(y.max(0.0)) >= 2.0 * r - 3.0), "{r} {side}");
+            let (left, top) = (lit.iter().map(|p| p.0).fold(f32::MAX, f32::min), lit.iter().map(|p| p.1).fold(f32::MAX, f32::min));
+            assert!((left - top).abs() <= 1.0, "{r} {side}: {left} {top}");
+            if side > 0.0 {
+                sheet.push(cv);
+            }
+        }
+    }
+    assert!(much.iter().all(|m| (m / much[0] - 1.0).abs() < 0.02), "{much:?}");
+    if let Ok(file) = std::env::var("GRIP_SHOT") {
+        let mut out = b"P6 420 140 255\n".to_vec();
+        (0..140).for_each(|y| sheet.iter().for_each(|cv| out.extend(cv.px[y * 140..][..140].iter().flat_map(|p| [*p as u8; 3]))));
+        std::fs::write(file, out).unwrap();
+    }
+}
 #[test]
 fn one_that_is_longer_at_rest_is_a_third_shorter_too_and_as_thick() {
     let mut g = Grip::resting(3.0, 32.0);

@@ -361,6 +361,8 @@ pub struct TopFrame {
     pub band: u16,
     /// Where what lies under it is out of focus.
     pub fog: Option<super::fog::Fog>,
+    /// A piece of glass over it.
+    pub pane: Option<super::pane::Pane>,
 }
 impl TopFrame {
     /// Row `y` is black from column `x0` to `x1`: nothing of what lies under it is seen.
@@ -380,6 +382,13 @@ impl TopFrame {
     }
 }
 static mut TOP: Option<TopFrame> = None;
+/// What lies behind the pane, for as long as there is one.
+static mut PANE: Option<super::pane::Page> = None;
+/// How long that took for the last frame it was laid in (ns; 0: it was not).
+static mut PANE_TOOK: u64 = 0;
+pub fn pane_took() -> u64 {
+    unsafe { core::mem::take(&mut *core::ptr::addr_of_mut!(PANE_TOOK)) }
+}
 /// The page Violet looks at, small and soft, for as long as she does.
 static mut HAZE: Option<super::fog::Haze> = None;
 /// She looks at `page` (its application, and the how manyeth of its frames): the next part of it is read. None: she does no more.
@@ -435,6 +444,10 @@ pub fn page_is_the_agents(yes: bool) {
 static mut MOVES: bool = false;
 /// What stands over every frame from now on; the caller has the rows it concerns composed again.
 pub fn set_top(frame: Option<TopFrame>, runs: bool) {
+    if frame.as_ref().is_none_or(|f| f.pane.is_none()) {
+        // (what is kept of the page for it is a quarter of a megabyte)
+        unsafe { *core::ptr::addr_of_mut!(PANE) = None };
+    }
     *top() = frame;
     unsafe { TOP_RUNS = runs };
 }
@@ -450,7 +463,7 @@ pub fn set_warm(gains: Option<super::night::Gains>) -> bool {
 /// y0..y1, and over no others: every pixel gets it once. And the night light over all of them.
 fn compose_top(x0: u32, y0: u32, x1: u32, y1: u32) {
     let warm = unsafe { *core::ptr::addr_of!(WARM) };
-    let none = TopFrame { pages: Vec::new(), base: 0, rows: 0, foot: LINES, keep: 256, lighter: 0, band: 0, fog: None };
+    let none = TopFrame { pages: Vec::new(), base: 0, rows: 0, foot: LINES, keep: 256, lighter: 0, band: 0, fog: None, pane: None };
     let t = match top().as_ref() {
         Some(t) => t,
         None if warm.is_some() => &none,
@@ -479,6 +492,12 @@ fn compose_top(x0: u32, y0: u32, x1: u32, y1: u32) {
     let maintain = || parts.iter().filter(|(a, b)| gpu && a < b).for_each(|&(a, b)| maintain_rows(buf, a, b, true));
     // (the edge is mixed with what the GPU wrote to memory: nothing older of these rows may be read from a cache)
     maintain();
+    // (first of all, while the page is there as its writer left it)
+    if let Some(pane) = &t.pane {
+        let begun = sys::now_ns();
+        unsafe { &mut *core::ptr::addr_of_mut!(PANE) }.get_or_insert_with(Default::default).lay(pane, screen, [x0 as u32, y0, x1 as u32, y1]);
+        unsafe { PANE_TOOK = sys::now_ns() - begun };
+    }
     for y in parts.iter().flat_map(|&(a, b)| a..b).map(|y| y as usize) {
         let row = &mut screen[y * 720 + x0..y * 720 + x1];
         let on = (y as u32) < t.rows || y as u32 >= t.foot;

@@ -3,8 +3,9 @@
 //! yellow, cyan, green, magenta, red, blue, black) with a white square that
 //! crosses them once every four seconds, at a brightness that follows the
 //! exposure level the service asks for. Tests can check the bars' colours on
-//! screen and that the square moves.
-use crate::process::{Format, BAYER_BGGR, FORMAT_RAW8, WINDOW};
+//! screen and that the square moves. A still is the same picture twice as wide
+//! and high, in the window's second half.
+use crate::process::{Format, Still, BAYER_BGGR, FORMAT_RAW8, WINDOW};
 use crate::protocol::*;
 
 const WIDTH: u32 = 640;
@@ -21,8 +22,11 @@ const BARS: [(u8, u8, u8); 8] = [
     (16, 16, 16),
 ];
 
-static mut STATE: Sim = Sim { on: false, target: 0, due: 0, painted: 0, level: 96, start: 0 };
+/// Where a still goes: after the preview's three slots.
+const STILL: usize = 0x20_0000;
+static mut STATE: Sim = Sim { still: false, on: false, target: 0, due: 0, painted: 0, level: 96, start: 0 };
 struct Sim {
+    still: bool,
     on: bool,
     target: usize,
     due: u32,
@@ -37,6 +41,7 @@ fn now_ms() -> u32 {
     unsafe { ticks() / ticks_per_ms }
 }
 
+pub const OWN_EXPOSURE: bool = false;
 pub fn init() {}
 pub fn start(level: u32) -> Result<Format, u32> {
     let s = sim();
@@ -62,11 +67,12 @@ pub fn frame_done() -> bool {
     if (now_ms().wrapping_sub(s.due) as i32) > 0 {
         s.due = now_ms().wrapping_add(FRAME_MS);
     }
-    paint(s.target, now_ms().wrapping_sub(s.start), s.level);
+    paint(s.target, now_ms().wrapping_sub(s.start), s.level, 1);
     s.painted = s.painted.wrapping_add(1);
     true
 }
-fn paint(offset: usize, ms: u32, level: u32) {
+/// The picture, `size` times as wide and high.
+fn paint(offset: usize, ms: u32, level: u32, size: u32) {
     let base = (WINDOW + offset) as *mut u8;
     // Brightness follows the exposure: level 96 shows the bars at about the
     // service's target mean.
@@ -77,23 +83,44 @@ fn paint(offset: usize, ms: u32, level: u32) {
     let phase = ms % 4000;
     let square_x = travel * phase / 4000;
     let square_y = (HEIGHT - side) / 2;
-    let mut row = [0u8; WIDTH as usize];
-    for y in 0..HEIGHT {
-        for x in 0..WIDTH {
+    let mut row = [0u8; 2 * WIDTH as usize];
+    let width = (WIDTH * size) as usize;
+    for line in 0..HEIGHT * size {
+        for column in 0..WIDTH * size {
+            let (x, y) = (column / size, line / size);
             let inside = x >= square_x && x < square_x + side && y >= square_y && y < square_y + side;
             let (r, g, b) = if inside { (255, 255, 255) } else { BARS[(x * 8 / WIDTH) as usize] };
-            let v = match (y & 1, x & 1) {
+            let v = match (line & 1, column & 1) {
                 (0, 0) => b,
                 (1, 1) => r,
                 _ => g,
             };
-            row[x as usize] = scale(v);
+            row[column as usize] = scale(v);
         }
-        unsafe { core::ptr::copy_nonoverlapping(row.as_ptr(), base.add((y * WIDTH) as usize), WIDTH as usize) };
+        unsafe { core::ptr::copy_nonoverlapping(row.as_ptr(), base.add(line as usize * width), width) };
     }
 }
 pub fn set_exposure(level: u32) {
     sim().level = level;
+}
+pub fn still_request() -> bool {
+    let s = sim();
+    s.still = s.on;
+    s.on
+}
+pub fn still_take() -> Option<Still> {
+    let s = sim();
+    if !s.still {
+        return None;
+    }
+    s.still = false;
+    paint(STILL, now_ms().wrapping_sub(s.start), s.level, 2);
+    let (width, height) = (2 * WIDTH, 2 * HEIGHT);
+    let format = Format { width, height, stride: width, format: FORMAT_RAW8 | BAYER_BGGR, sensor: 0x5153 };
+    Some(Still { offset: STILL, format, exposure_us: 16_000, gain: 256, lens: 0 })
+}
+pub fn still_release() {
+    sim().still = false;
 }
 pub fn preview(_f: &Format, _offset: usize) {}
 /// The CPU paints QEMU's frames, so there is nothing to invalidate.

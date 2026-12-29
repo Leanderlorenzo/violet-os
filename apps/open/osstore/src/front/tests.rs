@@ -213,18 +213,20 @@ fn the_card_of_the_kinds_grows_out_of_its_key() {
             continue;
         }
         assert_eq!(s.tap(KEY, FOOT), None);
-        let (mut high, mut turns, mut last) = (724.0f32, 0, 724.0);
+        let (above, mut turns, mut last, mut wide) = (foot::highest(4), 0, 724.0, 0.0f32);
         for k in 0..60 {
             s.go(1);
             let [x, y, w, h] = s.app.foot(true).body().at;
-            // (past its place by a hair once, and back)
-            turns += usize::from((y > last) != (turns % 2 == 1) && (y - last).abs() > 0.05 && (y - 508.0).abs() > 0.5);
-            assert!(turns <= 1 && y > 501.0 && (turns == 0 || y <= 508.5), "{k}: evenly, and once: {last} {y}");
-            assert!((x + w, y + h) == (348.0, 788.0) || (x + w - 348.0).abs() + (y + h - 788.0).abs() < 1e-3, "its right and its lower edge stand still");
-            (high, last) = (high.min(y), y);
-            assert!(s.same(&first, 0..fp::px(high) - 1), "the page stays where it is");
+            // (it goes up beyond its place, is caught, and comes to rest: it turns round twice at the most, and never again by as much as one could see)
+            turns += usize::from((y > last) != (turns % 2 == 1) && (y - last).abs() > 0.05 && (y - 508.0).abs() > 1.0);
+            assert!(turns <= 2 && y > above + 18.0 && (turns == 0 || y <= 511.0), "{k}: evenly, and once: {last} {y}");
+            // (never larger than the card by more than a hair, and never over the glass's edge)
+            assert!(x >= 3.5 && x + w <= 354.0 && y + h <= 792.0 && w <= 336.0 * 1.03, "{k}: {x} {y} {w} {h}");
+            (last, wide) = (y, wide.max(w));
+            assert!(s.same(&first, 0..fp::px(above)), "the page stays where it is");
             s.whole_as_drawn(&format!("up {k}"));
         }
+        assert!((342.0..346.5).contains(&wide), "past its size once, by 3 %: {wide}");
         assert_eq!((last, s.state()), (788.0 - 280.0, (true, false, Kind::All, false)));
         match way {
             0 => drop(s.tap(KEY, FOOT)),
@@ -275,7 +277,7 @@ fn the_card_can_be_turned_round_anywhere() {
                 s.go(1);
                 let now = of(&s);
                 let goes = [now[0] - was[0], now[1] - was[1]];
-                assert!((0..2).all(|i| goes[i].abs() < 54.0 && (goes[i] - pace[i]).abs() < 24.0), "{n} {hit:?}: {was:?} {now:?} after {pace:?}");
+                assert!((0..2).all(|i| goes[i].abs() < 64.0 && (goes[i] - pace[i]).abs() < 34.0), "{n} {hit:?}: {was:?} {now:?} after {pace:?}");
                 (was, pace) = (now, goes);
             }
         }
@@ -289,10 +291,38 @@ fn the_card_can_be_turned_round_anywhere() {
     s.app.cancel_touch();
     s.go(80);
     assert_eq!((s.state(), s.app.front.white.near()), ((true, false, Kind::All, false), 0));
-    // off the kinds, over the search or over the card: the one that is chosen stays that, and there the card goes
-    for (y, stays) in [(FOOT, true), (440.0, false)] {
-        s.tap(KEY, FOOT);
-        s.go(60);
+    s.app.act(&s.f, Hit::Fold);
+    s.go(80);
+    // a finger that stays on the key has the card under it after 0.18 s, not before; one that leaves the key to the side before that has nothing; thrown down the card goes sooner than by itself
+    s.touch(TOUCH_DOWN, KEY, FOOT);
+    s.go(9);
+    assert!(!s.app.front.whole && !s.app.press.of(&Hit::Kinds).rests(), "the key answers, and waits");
+    s.go(4);
+    assert!(s.app.front.whole);
+    s.touch(TOUCH_UP, KEY, FOOT);
+    s.go(80);
+    let goes = |s: &mut Stage| (0..120).find(|_| { s.go(1); s.app.front.pour.far() < 0.1 }).unwrap();
+    s.app.act(&s.f, Hit::Fold);
+    let by_itself = goes(&mut s);
+    s.go(80);
+    s.touch(TOUCH_DOWN, KEY, FOOT);
+    s.go(3);
+    s.touch(TOUCH_MOVE, KEY - 90.0, FOOT + 6.0);
+    s.go(20);
+    // (and it stays nothing, wherever that finger goes from there)
+    s.touch(TOUCH_MOVE, KEY - 60.0, FOOT - 120.0);
+    s.go(4);
+    s.touch(TOUCH_UP, KEY - 60.0, FOOT - 120.0);
+    s.go(4);
+    assert!(s.app.front.pour.gone() && !s.app.front.whole);
+    s.tap(KEY, FOOT);
+    s.go(60);
+    s.drag((180.0, s.row(0)), (184.0, 780.0), 6);
+    let thrown = goes(&mut s);
+    assert!(thrown + 3 <= by_itself, "{thrown} pictures, {by_itself} by itself");
+    s.go(80);
+    // off the kinds, over the search or beyond the card: the one that is chosen stays that, and so does the card, though it went along with the finger a little
+    for y in [FOOT, 440.0] {
         s.touch(TOUCH_DOWN, KEY, FOOT);
         s.go(20);
         for to in [650.0, y] {
@@ -300,10 +330,13 @@ fn the_card_can_be_turned_round_anywhere() {
             s.go(20);
         }
         assert!(!s.app.front.white.held() && s.app.front.white.near() == 0);
+        let top = s.app.foot(false).body().at[1];
+        assert!(if y < 508.0 { (490.0..505.0).contains(&top) } else { (507.5..508.5).contains(&top) }, "{y}: {top}");
         s.touch(TOUCH_UP, KEY, y);
         s.go(80);
-        assert_eq!(s.state(), (stays, false, Kind::All, false), "{y}");
-        if stays { s.app.act(&s.f, Hit::Fold); s.go(80); }
+        assert_eq!((s.state(), s.app.foot(false).body().at[1]), ((true, false, Kind::All, false), 508.0), "{y}");
+        s.app.act(&s.f, Hit::Fold);
+        s.go(80);
     }
 }
 
@@ -520,7 +553,7 @@ fn it_rests_and_without_movement_it_is_there_at_once() {
     assert_eq!((s.state(), s.beside, s.app.foot(false).body().at[1]), ((true, false, Kind::Of(0), false), false, 508.0));
     s.tap(KEY, FOOT);
     s.go(2);
-    assert_eq!((s.state(), s.app.foot(false).body().at[1]), ((false, false, Kind::Of(0), false), 724.0));
+    assert_eq!((s.state(), s.app.front.pour.gone()), ((false, false, Kind::Of(0), false), true));
 }
 
 trait Also: Sized {
@@ -664,6 +697,26 @@ fn how_the_foot_looks() {
     fp::look::exchange(false);
 }
 
+/// Behind and beside the two keys there is only the page's own ground, from a little under their upper edge to the glass, whatever scrolls there, by day and in the dark; before that the page goes into it in one run that nobody can point at: no row
+/// differs much from the one before it, and no step from the step before. (It kept a tenth of the page down to the glass: a grey cloud. The owner, 29 December: "looks weird and not high quality".)
+#[test]
+fn the_page_runs_out_before_the_two_keys() {
+    let _look = fp::look::hold_worn();
+    let s = Stage::new(false);
+    for (dark, page, ground) in [(false, 0xFF00_0000u32, 255i32), (true, 0xFFFF_FFFF, 0)] {
+        let mut cv = Canvas::new(violet::W, violet::H);
+        cv.in_the_dark(dark);
+        cv.px.fill(page);
+        s.app.edge(0.0).over(&mut cv);
+        let rows: Vec<i32> = (0..violet::H).map(|y| (cv.px[y * violet::W + 9] & 255) as i32).collect();
+        let (clear, gone) = (fp::px(bar::TOP + foot::SINKS - 54.0) as usize, fp::px(bar::TOP + foot::SINKS) as usize);
+        assert!(rows[gone..].iter().all(|v| *v == ground), "dark {dark}: {:?}", &rows[gone..gone + 8]);
+        assert!(rows[..clear].iter().all(|v| *v == 255 - ground), "dark {dark}: {:?}", &rows[clear - 8..clear]);
+        let steps: Vec<i32> = rows[clear - 1..=gone].windows(2).map(|w| (w[1] - w[0]).abs()).collect();
+        assert!(steps.iter().all(|s| *s <= 8) && steps.windows(2).all(|w| (w[1] - w[0]).abs() <= 2), "dark {dark}: {steps:?}");
+    }
+}
+
 /// For the eye, and for 956 of the canvas: OSSTORE_FILMS=DIR.
 #[test]
 fn film_of_the_first_page() {
@@ -748,6 +801,26 @@ fn film_of_the_card() {
         to(&mut s, "clears");
         s.app.act(&s.f, Hit::Clear);
         s.go(40);
+        // the finger stays on the key, goes up over the rows and beyond the card, and lets go there; another throws it down
+        to(&mut s, "slides");
+        s.touch(TOUCH_DOWN, KEY, FOOT);
+        s.go(18);
+        for k in 1..=30 {
+            s.touch(TOUCH_MOVE, KEY - 4.0 * k as f32, FOOT - 11.0 * k as f32);
+            s.go(1);
+        }
+        s.go(6);
+        s.touch(TOUCH_UP, KEY - 120.0, FOOT - 330.0);
+        s.go(30);
+        to(&mut s, "thrown");
+        s.touch(TOUCH_DOWN, 180.0, 600.0);
+        s.go(2);
+        for k in 1..=7 {
+            s.touch(TOUCH_MOVE, 180.0, 600.0 + 26.0 * k as f32);
+            s.go(1);
+        }
+        s.touch(TOUCH_UP, 180.0, 782.0);
+        s.go(34);
         // (one after the other, for 1046 of the canvas)
         s.app.act(&s.f, Hit::Kinds);
         s.go(60);

@@ -22,6 +22,7 @@ pub mod location;
 /// What the phone says of itself: its charge, its room, its Mac.
 pub mod phone;
 pub mod paper;
+pub mod photo;
 pub mod previous;
 /// Text one can take hold of: two taps, a drop at each end, the menu, the letter over the finger.
 pub mod select;

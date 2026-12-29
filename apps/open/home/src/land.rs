@@ -34,7 +34,7 @@ const LEAD: f32 = 1.0 / 60.0;
 /// know it.
 pub fn list(home: &Home, s: &State) -> String {
     let mut out = format!("ground 0x{:08X}\n", violet::faceplate::look().ground.chassis | 0xff00_0000);
-    // (9 Dec) the tiles' corner as Home draws them (fp::tile: the look's `corner.tile`, 20 in
+    // (9 Dec) the tiles' corner as Home draws them (fp::tile: the look's `corner.tile`, 15 in
     // Studio), device px: a window has it while it is its tile (app_motion.rs `corner_of`, `look`)
     out.push_str(&format!("corner {}\n", corner()));
     for (i, app) in s.apps.iter().enumerate() {
@@ -481,7 +481,8 @@ mod tests {
         for row in [1, 4, 12, 20, 30, 45] {
             // how far in the tile begins there: what is not covered of the row's first pixels
             let drawn: f32 = (0..60).map(|x| (at(t.x0 + x, t.y0 + row) - tone) / (ground - tone)).sum();
-            let up = r - row as f32 - 0.5;
+            // (under the corner its side is straight)
+            let up = (r - row as f32 - 0.5).max(0.0);
             let circle = r - (r * r - up * up).sqrt();
             assert!((drawn - circle).abs() < 0.8, "row {row}: {drawn} for {circle}");
         }

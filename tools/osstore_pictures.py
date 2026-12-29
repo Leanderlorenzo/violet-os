@@ -6,6 +6,7 @@ for each its page shows them with (204 points wide: `WIDE` there, and a test of 
                                          # DIR/sheet.png, each beside the one from before, and what all of them take before and after. It fails if that is more by a kilobyte (the Mac app carries this source), and if an application draws one less than it should: then every picture is the old one again.
                                          # (In a shell that can build the applications: docs/os-store.md. Some three minutes, once they were built. DIR: a new folder in the temporary ones if none is named.)
     tools/osstore_pictures.py DIR        # makes those DIR has a file for, and says which are still stand-ins
+    tools/osstore_pictures.py --foot DIR # Violet's button as the phone has it, out of DIR/foot-white.ppm and DIR/foot-black.ppm, which the top edge writes with its own (below): tools/osstore_foot.png, laid on every picture of Home that has none yet. (Once: --all does it by itself.)
     tools/osstore_pictures.py --line     # makes tools/osstore_line.png anew, once the phone's own line is drawn another way, and puts it on every picture that has one
 
 DIR/NAME.ppm (or .png), 720 by 1600, one for each:
@@ -16,7 +17,7 @@ DIR/NAME.ppm (or .png), 720 by 1600, one for each:
     hill, slim, wave  the control center open over Home, from side to side, slim (`fp.control` = slim) and with a wide wave below (= wave). The top edge draws these and
     side, thumb     Violet as she comes with the side key out of the side, and open at one's thumb (`fp.violet` = thumb), over rough.ppm:
     below           pulled up from the glass's lower edge (`fp.violet` = below)
-    plainbutton, litbutton, brimbutton, acrossbutton, turnbutton, daybutton, dropbutton, barebutton, tilebutton, holebutton  a Home with four apps on it and her alone at its foot, in each thing her button can be (`fp.button`), with these
+    roundbutton, litbutton, brimbutton, acrossbutton, turnbutton, daybutton, dropbutton, barebutton, tilebutton, holebutton, glassbutton, mistbutton  a Home with four apps on it and her alone at its foot, in each thing her button can be (`fp.button`), with these
     called, stays   what is at the side while she listens, called from somewhere else: nothing, or her drop at the power key (`fp.side` = stays):
                                          cd apps && TOPEDGE_STORE=DIR cargo test --release -p topedge what_the_os_store_shows
     volside, volcard  the volume as its keys are pressed: beside them, and in a card at the camera (`fp.volume` = card), with the above
@@ -61,10 +62,15 @@ CODE = SRC / "ships.rs"
 SIZE = (408, 907)
 #: The phone's own line, 720 wide. (It is here and not among the pictures: no application shows it.)
 LINE = REPO / "tools/osstore_line.png"
+#: Violet's button as it stands at the foot of every Home, 720 wide, with how much of it is there: the top edge draws it, and Home knows nothing of it.
+FOOT = REPO / "tools/osstore_foot.png"
+#: Home's own drawings, which it is laid on; and what else is Home, and has it from the top edge (`--foot` lays it there too).
+HOMES = ("rough", "loop", "crayon", "pebble", "thread", "ivory", "ring", "dots", "flower", "blossom")
+HOMES_TOO = ("side", "called", "stays", "volside", "volcard", "ringfirst")
 #: The file an application writes, the picture it becomes, and whether the phone's own line stands on it.
 WHAT = {
     "rough": ("home", True), "loop": ("loop", True), "crayon": ("crayon", True), "pebble": ("pebble", True), "thread": ("thread", True),
-    "hill": ("hill", False), "slim": ("slim", False), "wave": ("wave", False), "side": ("side", False), "thumb": ("thumb", True), "below": ("below", True), "plainbutton": ("plainbutton", True), "litbutton": ("litbutton", True), "dropbutton": ("dropbutton", True), "barebutton": ("barebutton", True), "tilebutton": ("tilebutton", True), "holebutton": ("holebutton", True), "brimbutton": ("brimbutton", True), "acrossbutton": ("acrossbutton", True), "turnbutton": ("turnbutton", True), "daybutton": ("daybutton", True), "called": ("called", False), "stays": ("stays", False),
+    "hill": ("hill", False), "slim": ("slim", False), "wave": ("wave", False), "side": ("side", False), "thumb": ("thumb", True), "below": ("below", True), "roundbutton": ("roundbutton", True), "litbutton": ("litbutton", True), "dropbutton": ("dropbutton", True), "barebutton": ("barebutton", True), "tilebutton": ("tilebutton", True), "holebutton": ("holebutton", True), "glassbutton": ("glassbutton", True), "mistbutton": ("mistbutton", True), "brimbutton": ("brimbutton", True), "acrossbutton": ("acrossbutton", True), "turnbutton": ("turnbutton", True), "daybutton": ("daybutton", True), "called": ("called", False), "stays": ("stays", False),
     "black": ("black", True), "smoke": ("smoke", True), "volside": ("volside", True), "volcard": ("volcard", False),
     "ivory": ("ivory", True), "weight": ("weight", False), "firm": ("firm", False),
     "focus": ("focus", False), "ringfirst": ("ringfirst", False),
@@ -79,7 +85,7 @@ RUNS = (
      ("faceplate-notes", "what_the_os_store_shows", "NOTES_STORE", "black smoke glass letter plainwords liquidwords ownkeys roundkeys openkeys blackkeys"),
      ("agent", "the_words_of_a_talk_can_stand", "AGENT_STORE", "left middle"),
      ("store", "what_the_os_store_shows", "STORE_BARS", "bargrey barink barbare")),
-    (("topedge", "what_the_os_store_shows", "TOPEDGE_STORE", "hill slim wave side thumb below plainbutton litbutton dropbutton barebutton tilebutton holebutton brimbutton acrossbutton turnbutton daybutton called stays volside volcard weight firm focus ringfirst"),),
+    (("topedge", "what_the_os_store_shows", "TOPEDGE_STORE", "hill slim wave side thumb below roundbutton litbutton dropbutton barebutton tilebutton holebutton glassbutton mistbutton brimbutton acrossbutton turnbutton daybutton called stays volside volcard weight firm focus ringfirst"),),
     (("osstore", "what_the_os_store_shows_of_itself", "OSSTORE_FRONTS", "storeall storewall storeparts"),),
 )
 #: Pictures full of small pictures: as they are they take as much room as three others, with fewer tones half of that (`few`).
@@ -198,12 +204,35 @@ def lay(im: Image.Image, line: Image.Image) -> None:
     im.paste(ImageChops.multiply(ground, line.convert(im.mode)), (0, 0))
 
 
+def foot(folder: Path) -> bool:
+    """The button out of its picture over white and the one over black: what the two have in common is of it, and where they are apart one sees through."""
+    if not all((folder / f"foot-{t}.ppm").is_file() for t in ("white", "black")):
+        return False
+    white, black = (Image.open(folder / f"foot-{t}.ppm").convert("L") for t in ("white", "black"))
+    there = ImageChops.invert(ImageChops.subtract(white, black))
+    tone = Image.new("L", white.size)
+    tone.putdata([min(255, round(b * 255 / a)) if a else 0 for b, a in zip(black.getdata(), there.getdata())])
+    from_ = there.getbbox()[1]
+    Image.merge("LA", (tone, there)).crop((0, from_, 720, 1600)).save(FOOT, optimize=True)
+    return True
+
+
+def stands(im: Image.Image) -> None:
+    """It on a picture of Home, as large as that is."""
+    it = Image.open(FOOT)
+    it = it.resize((im.width, round(it.height * im.width / 720)), Image.LANCZOS)
+    # (in sixteen greys: the grain in her light, which nobody sees here, took three times the room)
+    im.paste(it.getchannel("L").point([round(v / 17) * 17 for v in range(256)]).convert(im.mode), (0, im.height - it.height), it.getchannel("A"))
+
+
 def picture(path: Path, line: bool) -> Image.Image:
     im = grey(Image.open(path))
     if im.size != (720, 1600):
         raise SystemExit(f"{path}: {im.size[0]} by {im.size[1]}, not 720 by 1600")
     if line:
         lay(im, Image.open(LINE).convert("L"))
+    if path.stem in HOMES:
+        stands(im)
     return im.resize(SIZE, Image.LANCZOS)
 
 
@@ -256,6 +285,9 @@ def everything(folder: Path) -> None:
         for row in RUNS:
             drawn(folder, row)
             makes(folder, {n for run in row for n in run[3].split()})
+            # (Home's were made with the button from before)
+            if foot(folder):
+                makes(folder, set(HOMES))
             # (packed before the next: the OS Store is built with them)
             subprocess.run(pack, check=True)
     except BaseException:
@@ -277,6 +309,14 @@ def everything(folder: Path) -> None:
 def main() -> None:
     if sys.argv[1:2] == ["--all"] and len(sys.argv) <= 3:
         return everything(Path(sys.argv[2]).resolve() if len(sys.argv) == 3 else Path(tempfile.mkdtemp(prefix="osstore-pictures-")))
+    if sys.argv[1:2] == ["--foot"] and len(sys.argv) == 3:
+        if not foot(Path(sys.argv[2])):
+            raise SystemExit(__doc__)
+        for to in [WHAT[n][0] for n in HOMES + HOMES_TOO] + ["plain", "both"]:
+            im = grey(Image.open(SHIPS / f"{to}.png"))
+            stands(im)
+            im.save(SHIPS / f"{to}.png", optimize=True)
+        return
     if len(sys.argv) != 2 or sys.argv[1] == "--all":
         raise SystemExit(__doc__)
     if sys.argv[1] == "--line":

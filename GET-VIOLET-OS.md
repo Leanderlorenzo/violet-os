@@ -1,6 +1,6 @@
 # Get this Violet OS onto your phone
 
-This is **Violet OS, version 28**, with the design by [Leanderlorenzo](https://github.com/Leanderlorenzo): tiles you move with a finger, the liquid top edge, a control center you put together yourself, the OS Store, Time Machine and a new page for Violet. See it live, with every design to try: **[the design canvas](https://leanderlorenzo.github.io/violet-os-canvas/)**.
+This is **Violet OS, version 29 in work**, with the design by [Leanderlorenzo](https://github.com/Leanderlorenzo): a camera, tiles you move with a finger, the liquid top edge, a control center you put together yourself, the OS Store, Time Machine and a new page for Violet. See it live, with every design to try: **[the design canvas](https://leanderlorenzo.github.io/violet-os-canvas/)**.
 
 There is no file to download and tap. A phone only takes a system signed with a key it knows, and the phone's own firmware may not be passed on. So your Mac builds it once and signs it for your phone.
 
@@ -50,5 +50,7 @@ Open Claude Code or Codex in an empty folder, connect the phone, and paste this:
 ## Good to know
 
 - After installing you are on your own build and no longer on the official track. [How to go back](docs/developing-on-your-violet.md).
-- Version 28 runs every day on one Moto G Play 2024. This copy is that version together with the VioletOS main of 29 December 2026 (Bluetooth headphones, 3D graphics). It has not been installed on other people's phones yet. Try it from memory first.
+- This is the version installed on Leanderlorenzo's own Moto G Play 2024 on 29 December 2026: version 28 and the finished parts of version 29, with the **camera**, Bluetooth headphones and 3D graphics. Its defaults are the ones it is used with: light, and Violet's button as a drop.
+- It is work in progress. The camera is new: it shows its picture on that phone, but not everything in it has been tried. Known: the keyboard's small menu can stay open after a tap in Settings.
+- It has not been installed on other people's phones. Once, a first start from memory did not come up and the cause is not known; nothing had been written, and a restart brought the old system back. So try it from memory first.
 - Not an official VioletOS release. It is based on [Immortal-Protocols/VioletOS](https://github.com/Immortal-Protocols/VioletOS), MIT licence, taken from its commit `58f01a0b9`. The history before that is there.

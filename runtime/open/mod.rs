@@ -130,6 +130,8 @@ pub mod overlay;
 pub mod toplayer;
 /// Where Violet looks at a page it goes softly out of focus.
 pub mod fog;
+/// Violet's button is of glass: the page is seen through it.
+pub mod pane;
 /// Light turns into dark on all of the glass (device.rs `turning`).
 pub mod turn;
 pub mod twin;
@@ -989,6 +991,7 @@ impl Runtime {
                     device::Kind::Mic { revoked: false, .. }
                         | device::Kind::Audio { .. }
                         | device::Kind::Camera { .. }
+                        | device::Kind::CameraStill { .. }
                         | device::Kind::Hci { .. }
                         | device::Kind::Bluetooth { .. }
                 )

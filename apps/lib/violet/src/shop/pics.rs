@@ -56,8 +56,8 @@ pub struct Picture {
 const COMES: f32 = 0.28;
 
 /// As many pictures as are held at once (a megabyte and a half each): what a screen of phones three across shows, and
-/// the rows next to it. (18 while the OS Store came with 28 looks, 20 with 33. All of its small pictures stay there, and with 38 of them one had to go whenever somebody typed a letter: two more are 3 MB at the most.)
-const HELD: usize = 22;
+/// the rows next to it. (18 while the OS Store came with 28 looks, 20 with 33. All of its small pictures stay there, and with 38 of them one had to go whenever somebody typed a letter: two more are 3 MB at the most. And two again with 43.)
+const HELD: usize = 24;
 /// So much each of them weighs: one that is only as large as a list shows it (`Picture::listed`) takes a third of the room two across, and a seventh three across.
 const WEIGHS: usize = 7;
 

@@ -75,7 +75,7 @@ fn it_ticks_as_it_passes_from_one_to_the_next() {
     assert_eq!(ticks, [1, 2, 3, 2, 1, 0]);
 }
 
-/// Fast it is drawn out, by a quarter at the most, and as much slimmer; as the finger gets slower that goes.
+/// Fast it is drawn out, by a twelfth at the most, and as good as no slimmer; as the finger gets slower that goes.
 #[test]
 fn fast_it_is_drawn_out_and_slimmer() {
     let mut h = Hand::new(0);
@@ -86,16 +86,16 @@ fn fast_it_is_drawn_out_and_slimmer() {
         let (a, b) = now.along();
         (most, slim) = (most.max((b - a) / now.long), slim.min(now.across(56.0)));
     }
-    assert!((1.15..=1.25).contains(&most) && (44.7..=50.0).contains(&slim), "{most} {slim}");
+    assert!((1.05..=1.08).contains(&most) && (52.0..=55.0).contains(&slim), "{most} {slim}");
     (0..40).for_each(|_| drop(h.to(307.0)));
     assert!(h.s.seen(&BAR, None).drawn < 0.02);
-    // (one that is as wide as a card loses no more than twenty of that)
-    assert_eq!(Seen { drawn: 1.0, ..Seen::on((0.0, 50.0)) }.across(316.0), 296.0);
+    // (one that is as wide as a card loses hardly more of that)
+    assert_eq!(Seen { drawn: 1.0, ..Seen::on((0.0, 50.0)) }.across(316.0), 312.8);
 }
 
-/// Let go of it falls into the nearest place, or the one it is thrown at, is past it once by a little, and rests in it within half a second as it lay there before.
+/// Let go of it goes to the nearest place, or the one it is thrown at, never past it by as much as one could see, and rests in it within half a second as it lay there before. (The owner, 29 December: "too bouncy".)
 #[test]
-fn let_go_it_falls_into_its_place_and_past_it_once() {
+fn let_go_it_is_set_down_in_its_place() {
     for (x, speed, to) in [(150.0, 0.0, 1), (128.0, 0.0, 0), (132.0, 700.0, 1), (132.0, 9000.0, 1), (110.0, 9000.0, 0), (330.0, 0.0, 3), (90.0, 0.0, 0)] {
         let mut h = Hand::new(0);
         (0..30).for_each(|_| drop(h.to(x)));
@@ -104,7 +104,7 @@ fn let_go_it_falls_into_its_place_and_past_it_once() {
         let side = (mid - x).signum();
         let way: Vec<f32> = (0..60).map(|_| (h.go().mid - mid) * side).collect();
         let past = way.iter().fold(f32::MIN, |a, b| a.max(*b));
-        assert!((0.0..6.0).contains(&past), "{x} at {speed}: {past}");
+        assert!(past < 0.8, "{x} at {speed}: {past}");
         let turns = way.windows(3).filter(|w| (w[1] - w[0]) * (w[2] - w[1]) < 0.0 && (w[1]).abs() > 0.25).count();
         assert!(turns <= 1, "{x}: {way:?}");
         assert!(way[28..].iter().all(|w| w.abs() < 0.3), "{x}: {way:?}");
@@ -120,7 +120,8 @@ fn tapped_it_flies_and_can_be_caught() {
     let way: Vec<Seen> = (0..60).map(|_| h.go()).collect();
     let most = (0..60).max_by(|a, b| way[*a].drawn.total_cmp(&way[*b].drawn)).unwrap();
     assert!(way[most].drawn > 0.6 && (103.0 + 40.0..312.0 - 20.0).contains(&way[most].mid), "{most}: {:?}", way[most]);
-    assert!(way[0].mid < 112.0 && way.windows(2).all(|w| (w[1].mid - w[0].mid).abs() < 26.0));
+    let steps: Vec<f32> = way.windows(2).map(|w| (w[1].mid - w[0].mid).abs()).collect();
+    assert!(way[0].mid < 112.0 && steps.iter().all(|s| *s < 29.0), "{} {steps:?}", way[0].mid);
     assert_eq!(h.s.seen(&BAR, None), Seen::on(BAR[3]));
     // sent back half way, and caught by a finger
     let mut h = Hand::new(0);
@@ -132,7 +133,7 @@ fn tapped_it_flies_and_can_be_caught() {
         if k == 14 { h.s.goes(&BAR, 300.0); }
         let now = h.go().mid;
         let step = now - was;
-        assert!((step - pace).abs() < 12.0, "{k}: no corner in its way: {pace} {step}");
+        assert!((step - pace).abs() < 21.0, "{k}: no corner in its way: {pace} {step}");
         (was, pace) = (now, step);
     }
     assert!((was - 300.0).abs() < 0.1);

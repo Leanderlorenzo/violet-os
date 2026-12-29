@@ -107,7 +107,7 @@ fn the_wall_is_three_across_with_only_names() {
     let _look = fp::look::hold_worn();
     let mut s = Stage::wearing("wall", true);
     let all = cards(&s);
-    assert_eq!(all[..4].iter().map(|c| c.0.as_str()).collect::<Vec<_>>(), ["A drop", "Only Violet", "A small tile", "A hole"], "the newest first");
+    assert_eq!(all[..4].iter().map(|c| c.0.as_str()).collect::<Vec<_>>(), ["Glass", "Soft glass", "Only Violet", "A small tile"], "the newest first");
     assert!(all.iter().all(|c| c.1.is_empty() && !c.0.contains('\n')));
     assert_eq!(words(&s), [""; 0]);
     let e = all[0].2[0] - page::ALL;
@@ -119,9 +119,9 @@ fn the_wall_is_three_across_with_only_names() {
     // under a phone 12, its name, and the next phone 32 under that
     assert!((row(1) - row(0) - (fp::snap(violet::shop::pics::tall(page::THREE)) + 2.0 * e + page::ALL + 20.0 + page::NEXT)).abs() < 0.51);
     let checked = |s: &Stage| cards(s).into_iter().filter(|c| c.0.starts_with('\u{2713}')).map(|c| c.0[3..].replace('\n', " ")).collect::<Vec<_>>();
-    assert_eq!(checked(&s), ["Wall", "Hill"]);
+    assert_eq!(checked(&s), ["Wall", "A drop", "Hill"]);
     on(&mut s, &["own.control/slim", "own.violet/thumb", "icons/crayon"]);
-    assert_eq!(checked(&s), ["Wall", "Slim", "At your thumb", "Crayon"]);
+    assert_eq!(checked(&s), ["Wall", "A drop", "Slim", "At your thumb", "Crayon"]);
     // a kind is three across too, and so is what was found, and no word is over either
     s.app.act(&s.f, Hit::Of(3));
     s.go(2);
@@ -161,7 +161,7 @@ fn by_part_begins_with_the_owners_phone() {
     assert_eq!(words(&s), ["Control center", "Icons", "Violet", "Keyboard and text", "At the top", "Pages"]);
     let after = |name: &str| all.iter().skip_while(|c| c.0 != name).skip(1).map(|c| c.0.as_str()).collect::<Vec<_>>();
     assert_eq!(after("Ivory")[..4], ["Hill", "Wave", "Slim", "Firm sliders"], "the sliders after what has a form of its own");
-    assert_eq!(after("Thread")[..6], ["At your thumb", "From below", "A drop", "Only Violet", "A small tile", "A hole"], "the button beside the way she sits there");
+    assert_eq!(after("Thread")[..6], ["At your thumb", "From below", "A drop", "Glass", "Soft glass", "Only Violet"], "the button beside the way she sits there");
     // every group begins at the left, and its word stands 12 over it
     let page = s.app.page(&s.f, Scr::Main);
     for (n, q) in page.put.iter().enumerate().filter(|(_, q)| matches!(q.el, El::Sub(_))) {
@@ -390,14 +390,14 @@ fn late(front: &'static str, reads: f32, after: f32) -> (usize, usize) {
     }
     (late, most)
 }
-/// All of the first page is there three seconds after the store was opened, and stays, however it is thrown: none of its pictures is late any more. (Worked out, not measured on the phone: each picture is taken to need 64 ms there, as long as four of a movement. It was measured as 84, net.rs, while they had 468 by 1040 dots; they have 408 by 907 since 28 December, three quarters of that.)
+/// All of the first page is there three and a half seconds after the store was opened (three with 41 looks; it is one picture after the other), and stays, however it is thrown: none of its pictures is late any more. (Worked out, not measured on the phone: each picture is taken to need 64 ms there, as long as four of a movement. It was measured as 84, net.rs, while they had 468 by 1040 dots; they have 408 by 907 since 28 December, three quarters of that.)
 #[test]
 fn no_picture_of_the_first_page_is_late() {
     let _look = fp::look::hold_worn();
     assert!(crate::wants::AHEAD > ships::items().len(), "all that comes with the store is asked for ahead");
     for front in ["all", "wall", "parts"] {
-        let after = late(front, 64.0, 3.0);
-        println!("{front}: of 144 pictures {:?} with an empty phone at once, {after:?} after 3 s", late(front, 64.0, 0.0));
+        let after = late(front, 64.0, 3.5);
+        println!("{front}: of 144 pictures {:?} with an empty phone at once, {after:?} after 3.5 s", late(front, 64.0, 0.0));
         assert_eq!(after, (0, 0), "{front}");
     }
 }

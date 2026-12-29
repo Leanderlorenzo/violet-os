@@ -52,7 +52,7 @@ back (touched, or pulled out again): so `away` comes only once that is over, or 
 
 ## At the foot
 
-Violet may sit at the foot of Home (`fp.violet` = `thumb`, from the OS Store): a black drop with her ring in it. So she does for whoever has chosen what that button is (`fp.button` other than `plain`; look.rs `violet_stands`). It is the same layer, so the system lays what
+Violet stands at the foot of Home, as the phone comes: a drop of black on the glass's lower edge with her ring in it, or what somebody has chosen from the OS Store instead (`fp.button`). look.rs `violet_stands` says when: not with "From below" and not where Home has a key of its own for her (`fp.agentKey`), unless somebody has chosen what the button is. It is the same layer, so the system lays what
 the edge draws at the foot of the glass too. Home says whether there is room for her, `top foot 1` or `top foot 0`: with a search open, tiles being moved or a
 question over them there is none ([sits.rs](../apps/open/home/src/sits.rs)). Nobody else may say it, and in an application there is nothing at the foot.
 
@@ -60,8 +60,10 @@ Or nothing sits there, and a finger pulls her up (`fp.violet` = `below`, "From b
 its tip all the way; 88 points up it lets go of the glass, and is her body with the four in it. Let go too soon it sinks back. A finger that only touched there was Home's, and the edge gives it back (`top gives X Y`). In an application the
 foot stays the way Home, from the moment it is in front: that is the system's to see to, not the edge's (`Place::owns`).
 
-What the edge tells the system with every frame is `top place` and seventeen numbers ([toplayer.rs](../runtime/open/toplayer.rs) `Place`): how many rows it has at the
-head, how far the page steps back, where a finger is the edge's, how far out of focus the page is, the first row it has at the foot and where a finger is hers there (on Home), and how much lighter the page is.
+**Of glass** (`fp.button` = `glass`, or `mist` with the page out of focus behind it) one sees the page through her. The edge draws only what is on the glass: a little white in it, its line, the light her ring throws on it, her dust. The page behind is the system's: with each picture it puts together it takes the page's own pixels, before the edge is laid over them, and looks each of the glass up a little further in, the more the nearer it is to the side ([pane.rs](../runtime/open/pane.rs)). So it moves as the page does, whatever draws it, and nothing is read back from the panel. 11,500 pixels are looked up, 42,000 of the page kept for that (57,000 for the soft one); how long it took is `glass` in the log's `frames:` line. Her dust is dark or white by what lies behind it in eight places round her: the edge asks with `top ground X Y R`, and hears eight numbers.
+
+What the edge tells the system with every frame is `top place` and twenty-five numbers ([toplayer.rs](../runtime/open/toplayer.rs) `Place`): how many rows it has at the
+head, how far the page steps back, where a finger is the edge's, how far out of focus the page is, the first row it has at the foot and where a finger is hers there (on Home), how much lighter the page is, and in the last eight where a piece of glass stands over it and how that bends (`Pane`).
 Only the rows it has at the head and at the foot are composed again; a drop that rests costs nothing.
 
 **Black over black stays that.** While something black that is larger than a word is out of one of the glass's edges (the control center in all its forms, a card, the island opened, the volume beside its keys, Violet's body at the thumb),

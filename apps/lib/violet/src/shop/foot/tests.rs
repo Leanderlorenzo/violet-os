@@ -6,12 +6,13 @@ const ROWS: [(&str, &str); 4] = [(ALL, "All"), ("look", "Looks"), ("motion", "An
 const MOST: [(&str, &str); 7] = [(ALL, "All"), ("look", "Looks"), ("motion", "Animations"), ("gesture", "Gestures"), ("smile", "Fun"), ("dots", "Other"), ("system", "Systems")];
 fn foot(rows: &'static [(&'static str, &'static str)]) -> Foot<'static> {
     let white = Seen::on(places(rows.len())[0]);
-    Foot { y: TOP, rows, pour: shut(), white, open: 0.0, typed: "", leaves: false, sign: ALL, gone: None, drawn: 9.0, still: true, time: Pressed::default(), search: Pressed::default(), cross: Pressed::default() }
+    Foot { y: TOP, rows, pour: shut(), white, open: 0.0, typed: "", leaves: false, sign: ALL, gone: None, drawn: 9.0, still: true, key: Pressed::default(),
+        time: Pressed::default(), search: Pressed::default(), cross: Pressed::default() }
 }
 /// The key, and so much of the way to the card.
 fn shut() -> &'static Pour {
     let nowhere = Shape::round([0.0, 0.0, 1.0, 1.0], 0);
-    Box::leak(Box::new(Pour::new(nowhere, nowhere).itself()))
+    Box::leak(Box::new(Pour::new(nowhere, nowhere).of_two_tones()))
 }
 fn so_far(way: f32) -> &'static Pour {
     let mut pour = shut().clone();
@@ -56,24 +57,25 @@ fn the_card_keeps_the_rules_for_a_container_in_a_container() {
     assert!(MOST.iter().all(|(sign, _)| p::has_sign(sign)));
 }
 
-/// (The owner: "it opens not nicely, it lifts but off balance".) It is the key itself that becomes the card: in every picture its right and its lower edge are where they were, its corners are alike at both sides, and what is written lies as
-/// far within it on both sides as it will. Nothing of the key is left beside it.
+/// The key gets small and goes, and the card comes out of its middle (faceplate/pours.rs): once nothing of the key is left the card's corners are alike at both sides, and nothing of either is beside it, but its shade by day, which is soft and ends;
+/// in the dark there is none at all.
 #[test]
 fn the_key_becomes_the_card() {
     for dark in [false, true] {
-        for k in 1..=24 {
+        for k in 16..=24 {
             let g = k as f32 / 24.0;
             let foot = Foot { pour: so_far(g), ..foot(&ROWS) };
             let [x, y, w, h] = foot.body().at;
-            assert!((x + w - 348.0).abs() < 2e-3 && (y + h - 788.0).abs() < 2e-3, "{g}: {x} {y} {w} {h}");
+            assert!(x >= 12.0 - 1e-3 && x + w <= 348.0 + 1e-3 && y + h <= 788.5, "{g}: {x} {y} {w} {h}");
             let cv = picture(&foot, dark);
+            let page = |c: Color| near(c, PAGE, if dark { 0 } else { 14 });
             for i in 0..36 {
                 let (a, b) = (cv.get(fp::px(x) + i, fp::px(y) + 6), cv.get(fp::px(x + w) - 1 - i, fp::px(y) + 6));
-                assert!(near(a, b, 24), "{g}: {i}: {a:08x} {b:08x}");
+                assert!(near(a, b, 30), "{g}: {i}: {a:08x} {b:08x}");
             }
-            // (over it and beside it is the page, but for Time Machine's key)
-            assert!((900..fp::px(y) - 1).all(|j| (0..720).step_by(3).all(|i| cv.get(i, j) == PAGE)), "{g}");
-            assert!((1460..1570).all(|j| cv.get(698, j) == PAGE), "{g}");
+            assert!((900..fp::px(y) - 1).all(|j| (0..720).step_by(3).all(|i| page(cv.get(i, j)))), "{g}: over it");
+            assert!((900..fp::px(y - LIES.soft)).all(|j| (0..720).step_by(3).all(|i| cv.get(i, j) == PAGE)), "{g}: far over it");
+            assert!((1460..1570).all(|j| page(cv.get(fp::px(x + w).max(696) + 2, j))), "{g}: beside it");
         }
         // (and once it is there nothing of Time Machine's key looks out)
         let cv = picture(&up(&ROWS), dark);
@@ -98,6 +100,9 @@ fn the_white_shape_lies_as_far_in_all_round() {
     assert!((((to - from) as f32 / SCALE * std::f32::consts::SQRT_2) - IN).abs() < 1.0, "{from} {to}");
 }
 
+fn w_of(s: &Shape) -> f32 {
+    s.at[2]
+}
 /// There is something on it in every picture of its way, there and back: the key's sign, or what is written on the card. (One sees it: it differs from the body it lies on.)
 #[test]
 fn it_is_never_empty() {
@@ -108,9 +113,16 @@ fn it_is_never_empty() {
         if n == 36 { pour.closes(); }
         pour.step(1.0 / 60.0);
         let foot = Foot { pour: &pour, ..foot(&ROWS) };
-        let ([x, y, w, h], cv) = (foot.body().at.map(|v| v * SCALE), picture(&foot, false));
-        let ground = cv.get((x + w / 2.0) as i32, (y + h * 0.04) as i32) & 255;
-        let most = (y as i32 + 24..(y + h) as i32 - 24).flat_map(|j| (x as i32 + 24..(x + w) as i32 - 24).map(move |i| (i, j))).map(|(i, j)| (cv.get(i, j) & 255).abs_diff(ground)).max().unwrap();
+        if pour.gone() {
+            break;
+        }
+        let (own, body, cv) = (foot.pour(0xFF00_0000, keyboard::floats(false)[0]), foot.body(), picture(&foot, false));
+        let ([kx, ky], size, _) = own.sign();
+        // (its ground: at its edge nothing is written, and in the key only the sign)
+        let [x, y, w, h] = if w_of(&body) > 80.0 { body.at } else { [kx - 32.0 * size, ky - 32.0 * size, 64.0 * size, 64.0 * size] };
+        let ground = cv.get(fp::px(x + w / 2.0), fp::px(y + h * 0.05)) & 255;
+        let within = |i: i32, j: i32| { let (x, y) = (i as f32 / SCALE, j as f32 / SCALE); body.away(x, y) < -6.0 || (x - kx).hypot(y - ky) < 24.0 * size };
+        let most = (900..1590).flat_map(|j| (0..720).map(move |i| (i, j))).filter(|(i, j)| within(*i, *j)).map(|(i, j)| (cv.get(i, j) & 255).abs_diff(ground)).max().unwrap();
         assert!(most >= 14, "{n}: {most}");
     }
 }
@@ -164,15 +176,19 @@ fn the_search_reads_as_a_field_and_its_cross_as_a_key() {
     }
 }
 
-/// A word is drawn where it is, dot for dot, whether a finger has the white shape under it or not.
+/// A word is drawn where it is, dot for dot, whether a finger has the white shape under it or not; and that is no larger.
 #[test]
 fn nothing_in_the_card_gets_larger_under_a_finger() {
     let at = |pressed: f32| picture(&Foot { white: Seen { pressed, ..Seen::on(places(4)[1]) }, ..up(&ROWS) }, false);
     let (rest, held) = (at(0.0), at(1.0));
     let other: Vec<usize> = (0..rest.px.len()).filter(|i| rest.px[*i] != held.px[*i]).collect();
     let [x, y, w, h] = up(&ROWS).place(Part::Row(1)).map(|v| (v * SCALE) as usize);
-    assert!(!other.is_empty() && other.iter().all(|i| (x..x + w).contains(&(i % crate::W)) && (y..y + h).contains(&(i / crate::W))));
-    assert!(other.iter().all(|i| (rest.px[*i] & 255).abs_diff(held.px[*i] & 255) <= 20));
+    let of = |i: usize| (i % crate::W, i / crate::W);
+    let (within, round): (Vec<usize>, Vec<usize>) = other.into_iter().partition(|i| (x..x + w).contains(&of(*i).0) && (y..y + h).contains(&of(*i).1));
+    let most = within.iter().chain(&round).map(|i| (rest.px[*i] & 255).abs_diff(held.px[*i] & 255)).max();
+    assert!(!within.is_empty() && most <= Some(28), "{most:?}");
+    // (round it there is only a little shade, on the card, down to the next row's sign)
+    assert!(!round.is_empty() && round.iter().all(|i| held.px[*i] < rest.px[*i] && (x - 18..x + w + 18).contains(&of(*i).0) && (y - 12..y + h + 24).contains(&of(*i).1)));
 }
 
 /// One kind's sign becomes another's: there is a sign on the key in every picture.
@@ -218,4 +234,38 @@ fn a_finger_finds_what_stands_there() {
     assert_eq!([field.at([100.0, 530.0], true, true), field.at([316.0, 530.0], true, true), field.at([100.0, 480.0], true, true)], [Some(Part::Field), Some(Part::Cross), None]);
     // (a finger that slides: over all of them there is none, under them the last)
     assert_eq!([open.row_at(470.0), open.row_at(516.0), open.row_at(593.0), open.row_at(799.0)], [None, Some(0), Some(1), Some(4)]);
+}
+
+/// The black key and the grey card are of one tone in every picture, wherever they are on their way: no black dot lies on the card as it comes, and it is no black box as it goes. And there is always the one or the other.
+#[test]
+fn the_key_and_the_card_have_one_tone() {
+    let [key, card] = shapes(TOP, 4, 0.0);
+    let mut pour = Pour::new(Shape { tone: 0xFF00_0000, ..key }, Shape { tone: 0xFFE2_E2E2, ..card }).of_two_tones();
+    pour.opens();
+    for k in 0..130 {
+        if k == 45 {
+            assert!(pour.stands() && pour.body() == pour.card);
+            pour.closes();
+        }
+        pour.step(1.0 / 60.0);
+        if pour.gone() {
+            break;
+        }
+        let mut cv = Canvas::new(crate::W, crate::H);
+        cv.px.fill(0xFFFF_00FF);
+        pour.draw(&mut cv, [0, 0], 1, |_, _, _| ());
+        // (it turns towards the card's as what is written comes: that stands on the card's own ground)
+        let tone = mix_w(pour.body().tone, pour.card.tone, (pour.clear().0 * 256.0) as u32) & 255;
+        let ([x, y], size, _) = pour.sign();
+        let [mx, my] = [pour.body().at[0] + pour.body().at[2] / 2.0, pour.body().at[1] + pour.body().at[3] / 2.0];
+        for (x, y) in [(x, y), (mx, my)].into_iter().skip(usize::from(size < 0.05)) {
+            let c = cv.get(fp::px(x), fp::px(y));
+            assert!((c & 255).abs_diff(tone) <= 3 && (c >> 8 & 255).abs_diff(tone) <= 3, "{k}: {c:08x}, and it is {tone:x}");
+        }
+        // (the page is magenta: what is no page and no edge has that one tone)
+        let own = cv.px.iter().filter(|c| (**c >> 8 & 255) > 0 || **c & 0xFF_FFFF == 0).count();
+        let other = cv.px.iter().filter(|c| { let [r, g, b] = [**c >> 16 & 255, **c >> 8 & 255, **c & 255]; r == g && g == b && g.abs_diff(tone) > 3 }).count();
+        assert!(own > 3000 && other == 0, "{k}: {other} of {own}");
+    }
+    assert!(pour.gone());
 }

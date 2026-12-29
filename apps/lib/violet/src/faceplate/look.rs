@@ -8,7 +8,7 @@
 //! Applications check it on Display's change event and again on return to the front.
 use std::sync::atomic::{AtomicPtr, AtomicU32, Ordering};
 
-use super::dark;
+use super::{dark, studio};
 use super::looks::{self, Style, Type, LOOKS, LOOK_BASE, PRESETS};
 use super::themes::{Roles, Theme, RAMP, THEMES};
 use super::tokens::{self, radius, size};
@@ -135,10 +135,10 @@ pub const OPTIONS: &[(&str, &[&str])] = &[
     // (28 Dec, later) the OS Store's own front page: all of it two across; three across, only names under them; or the owner's phone first and the rest by what it changes (apps/open/osstore/src/wall.rs)
     ("osfront", &["all", "wall", "parts"]),
     ("storebar", &["grey", "ink", "bare"]),
-    // (28 Dec, version 26) the black her ring sits in at the foot of Home (it is there with `violet` = thumb, and with any of these but the plain one: `violet_stands`): plain, or lit by her own light (apps/open/topedge/src/lit.rs)
-    // (28 Dec, version 27) and four more ways her light goes there; (version 28) and what the button is: a drop on the glass's edge, only her, one of Home's tiles, a hole in the page. (There was a sixth light, `glow`: "that looks weird", the owner. Whoever
-    // wears it has the plain one.)
-    ("button", &["plain", "lit", "brim", "turn", "across", "day", "drop", "bare", "tile", "hole"]),
+    // (29 Dec, version 29) what Violet's button at the foot of Home is. A drop of black on the glass's edge, lit by her ring: the owner's choice of four (1066), and the phone's own since then (`violet_stands`). A black round, which was that before; that with
+    // her light in five ways (27 Dec: lit, brim, turn, across, day); only her; one of Home's tiles; a hole in the page (apps/open/topedge/src/lit.rs); and the drop of glass, clear or with the page out of focus behind it (glaze.rs). Two words are no more, and whoever has one stored has the drop: `glow`, a sixth light ("that looks
+    // weird"), and `plain`, which was written when somebody took a look off again and not because they wanted the round one
+    ("button", &["drop", "round", "lit", "brim", "turn", "across", "day", "bare", "tile", "hole", "glass", "mist"]),
     // (28 Dec, version 26) the word over the keys that a space would write: in all of the ink, or in the keyboard's own liquid out of the tray's edge (keyboard/liquid.rs)
     ("words", &["plain", "liquid"]),
     // (28 Dec, version 27) the language the keyboard writes: English and German at once, or one (keyboard/tongue.rs; which of them are switched on is `fp.langs`)
@@ -276,8 +276,10 @@ pub const STUDIO_TYPE: Type = {
     }
 };
 
-/// (8 Dec) Studio's corners: rows 23, keys 19, inner parts 12; Home's tiles 20. (28 December, the owner: "slightly reduce the rounded corners on the widgets on the home screen"; they were 23.)
-pub const STUDIO_CORNERS: Corners = Corners { key: 19.0, tile: 20.0, plate: 23.0, inner: 12.0 };
+/// (8 Dec) Studio's corners: rows 23, keys 19, inner parts 12; Home's tiles 15. What lies in something has its corner less the way to it (studio.rs `GLASS`): the glass has 39, all tiles together lie the page's 12 in it and would have
+/// 27, and one of them is that much less once more. (They were 23, and 20 from 28 December on. The owner that day: "slightly reduce the rounded corners on the widgets on the home screen", and the next: "for widgets on home slightly
+/// reduce corner radius".)
+pub const STUDIO_CORNERS: Corners = Corners { key: 19.0, tile: studio::GLASS - 2.0 * studio::FOOT_SIDE, plate: 23.0, inner: 12.0 };
 
 impl Settings {
     /// Studio (the design system the owner chose, 8 Dec) rather than Faceplate as it was.
@@ -347,10 +349,14 @@ impl Settings {
         (self.ground.or_else(|| field.and_then(|f| step(f.1))), self.boxes.or_else(|| field.and_then(|f| step(f.2))))
     }
 
-    /// Violet stands at the foot of Home: for whoever has her there ("At your thumb"), and for whoever has chosen what her button is. (On a new phone nothing was to be seen of a button one had just got until she was at the thumb as well.) How she comes when the
-    /// side key is held is `violet` alone; and with the look the button goes again, if she was not there before.
+    /// Violet stands at the foot of Home. So the phone comes; not with "From below", where nothing sits there and a finger pulls her up, nor for whoever has put a key for her on Home in Settings, which is in the same place. Whoever has chosen what her
+    /// button is has that button all the same, and so has whoever has her at the thumb. (How she comes when the side key is held is `violet` alone.)
     pub fn violet_stands(&self) -> bool {
-        self.is("violet", "thumb") || !self.is("button", "plain")
+        self.is("violet", "thumb") || !self.is("button", "drop") || self.violet_stands_unasked()
+    }
+    /// The same, had nobody chosen what her button is.
+    pub fn violet_stands_unasked(&self) -> bool {
+        self.is("violet", "thumb") || self.studio() && self.is("violet", "side") && self.is("agentKey", "off")
     }
 
     /// Is the system dressed in a ground or boxes of the ramp (`data-colours` in os/shell.js):

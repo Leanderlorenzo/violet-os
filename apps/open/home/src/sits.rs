@@ -1,4 +1,4 @@
-//! Room at Home's foot for Violet at the thumb, one of the things one can have from the OS Store (`fp.violet` = `thumb`; 594 of the canvas). The phone's top edge draws her there, over
+//! Room at Home's foot for Violet, who stands there as the phone comes (look.rs `violet_stands`; 594 and 1066 of the canvas). The phone's top edge draws her there, over
 //! Home, as a drop with her ring in it, and has the finger that comes down on her (apps/open/topedge/src/thumb.rs). (With `below` nothing sits there, and Home needs no room for it: a finger from the glass's lower edge pulls her up. When that may be
 //! is said in the same way.) What is at the foot of Home only Home knows: a search, the trash while tiles are
 //! moved, the first run's key. So it says when there is room, and she goes into the glass when there is none.
@@ -29,16 +29,16 @@ impl Sits {
 mod tests {
     use super::*;
 
-    /// Whoever has only chosen what her button is has the button, and Home has room for it; without that look there is none.
+    /// She stands there as the phone comes, and Home has room for her under its last tiles; where nothing of her sits there is none, but for whoever has chosen what her button is.
     #[test]
-    fn a_button_of_ones_own_has_its_room_too() {
+    fn there_is_room_for_her_wherever_she_stands() {
         let _look = fp::look::hold_worn();
-        let wears = |all: &[(&str, &str)]| { fp::look::wear(fp::look::settings_from(all)); room() };
-        assert_eq!(wears(&[]), 0.0);
-        for (what, room) in [(("violet", "thumb"), 42.0), (("button", "drop"), 42.0), (("button", "lit"), 42.0), (("button", "plain"), 0.0), (("violet", "below"), 0.0)] {
-            assert_eq!(wears(&[what]), room, "{what:?}");
+        let wears = |all: &[(&str, &str)]| { fp::look::wear(fp::look::settings_from(&[fp::look::PHONE_BASE, all].concat())); room() };
+        for (all, room) in [(vec![], 42.0), (vec![("violet", "thumb")], 42.0), (vec![("button", "round")], 42.0), (vec![("violet", "below")], 0.0), (vec![("agentKey", "capsule")], 0.0), (vec![("violet", "below"), ("button", "lit")], 42.0)] {
+            assert_eq!(wears(&all), room, "{all:?}");
         }
         fp::look::wear(fp::look::Settings::default());
+        assert_eq!(super::room(), 0.0, "nor in the look the phone had before Studio");
     }
 
     #[test]

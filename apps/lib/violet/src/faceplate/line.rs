@@ -1,4 +1,4 @@
-//! The two signs of the phone's line that stand elsewhere as well: Wi-Fi, and the bolt of what charges. One drawing of each, in every size and place: Display has the same two in its line (tools/build_faceplate_band.py works
+//! The two signs of the phone's line that stand elsewhere as well: Wi-Fi, and the bolt of what charges; and Mod's fork (at the end). One drawing of each, in every size and place: Display has the same two in its line (tools/build_faceplate_band.py works
 //! them out there, as it has no room for this; the test here holds the two together).
 //!
 //! 28 December, the owner: "our wifi icon looks bad", and "the lightning bolt has no nice corner radius and the space around it also not". Both were measured against the system's own signs in proportion, never point by point.
@@ -100,6 +100,27 @@ pub fn wifi_away(x: f32, y: f32) -> f32 {
     PARTS.iter().map(|part| sector(x, WIFI.1 - y, *part)).fold(f32::MAX, f32::min) * k
 }
 
+/// Mod: two that come out of one, on a field of 24 (Home's foot, Violet at the thumb, the control center, her page). How far its rings stand from its middle to the sides and from the top, and how large they are, where its arms
+/// meet and in what bend. The rings have a finer line than the arms: a line that closes so soon looks heavier than one that runs on. (Version 29, the owner of the first one: "the three forks symbol is good for mod but could be
+/// more neat and not so thick circles". Its rings were 6.4 across with a hole of 2.8 in a line of 1.8; they are 5.3 with a hole of 2.5 there, and 5.2 with one of 2.6 in the line at Home's foot.)
+const FORK: (f32, f32, f32) = (5.05, 6.15, 1.95);
+const BEND: f32 = 3.6;
+const FINER: f32 = 0.8;
+/// How far (x, y) of that field lies from the fork, whose line is `h` to each side.
+pub fn fork_away(x: f32, y: f32, h: f32) -> f32 {
+    let (aside, high, r) = FORK;
+    // (both halves of it are one)
+    let (x, y) = ((x - 12.0).abs(), y - 12.0);
+    let from = |cx: f32, cy: f32| (x - cx).hypot(y - cy) - r;
+    let (over, under) = (from(aside, -high), from(0.0, high));
+    // an arm: down out of its ring, round, and in to the middle; there the stem goes on down
+    let (cx, cy) = (aside - BEND, -BEND);
+    let round = if x > cx && y > cy { ((x - cx).hypot(y - cy) - BEND).abs() } else { f32::MAX };
+    let arm = round.min(bar(x, y, (aside, r - high), (aside, cy), 0.0)).min(bar(x, y, (0.0, 0.0), (cx, 0.0), 0.0)).min(bar(x, y, (0.0, 0.0), (0.0, high - r), 0.0));
+    // (an arm ends in the line of its ring and does not look into the hole)
+    (over.abs().min(under.abs()) - FINER * h).min((arm - h).max(-over).max(-under))
+}
+
 /// The bolt is so high in the line at the top, 1.5 out of the charge's body at either end; how its two edges lean (degrees), where they cross its middle, how far over that its arm lies, and how round its point, its nook and its arm are (parts of its height). Turned about its middle it is itself.
 pub const BOLT: f32 = 16.0;
 const LEANS: (f32, f32) = (19.0, 37.5);
@@ -174,6 +195,31 @@ fn lay(cv: &mut Canvas, x: f32, y: f32, (w, h): (f32, f32), ink: Color, at: impl
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Mod's fork, as large and as heavy as each place has it: it is within its field and about its middle, each of its three rings has a hole wider than its line, and that line is finer than the arms'.
+    #[test]
+    fn the_fork_has_three_fine_rings() {
+        // (Home's foot; the thumb; the control center; her menu; under her field)
+        for (side, wide) in [(22.0, 1.5), (24.0, 1.8), (26.0, 1.9), (22.0, 1.6), (20.0, 1.6f32)] {
+            let h = wide * 24.0 / side / 2.0;
+            let on = |x: f32, y: f32| fork_away(x, y, h) < 0.0;
+            let all: Vec<(f32, f32)> = (0..240 * 240).map(|i| ((i % 240) as f32 / 10.0 + 0.05, (i / 240) as f32 / 10.0 + 0.05)).filter(|p| on(p.0, p.1)).collect();
+            let ends = all.iter().fold([24.0f32, 24.0, 0.0, 0.0], |e, p| [e[0].min(p.0), e[1].min(p.1), e[2].max(p.0), e[3].max(p.1)]);
+            assert!(ends[0] > 3.0 && ends[1] > 3.0 && (ends[0] + ends[2] - 24.0).abs() < 0.11 && (ends[1] + ends[3] - 24.0).abs() < 0.11, "{side}: {ends:?}");
+            // (straight through each ring from its outer side: its line, the hole)
+            for (x, y, out) in [(12.0 - FORK.0, 12.0 - FORK.1, -1.0), (12.0 + FORK.0, 12.0 - FORK.1, 1.0), (12.0, 12.0 + FORK.1, 1.0)] {
+                let run = |is: bool, from: f32| (0..400).map(|k| k as f32 / 100.0).take_while(|k| on(x + out * (from - k), y) == is).last().unwrap_or(0.0);
+                let line = run(true, FORK.2 + FINER * h - 0.005);
+                let hole = run(false, FORK.2 - FINER * h - 0.005);
+                assert!((line - 2.0 * FINER * h).abs() < 0.05 && hole > 1.4 * line && line < 1.7 * h, "{side} at {x} {y}: a line of {line} round a hole of {hole}");
+            }
+            // (and each hole is round: as far to every side)
+            for (x, y) in [(12.0 - FORK.0, 12.0 - FORK.1), (12.0, 12.0 + FORK.1)] {
+                assert!((0..360).step_by(5).map(|a| (a as f32).to_radians().sin_cos()).all(|(s, c)| !on(x + c * (FORK.2 - FINER * h - 0.02), y + s * (FORK.2 - FINER * h - 0.02))), "{side}: something in the hole at {x} {y}");
+            }
+            assert!(on(12.0, 12.0) && on(12.0, 15.0) && !on(12.0, 10.8) && !on(12.0, 6.0));
+        }
+    }
 
     /// The phone's own line has the same two: its picture of them (system/compositor/faceplate-band.alpha) is what is drawn here, to a hair.
     #[test]

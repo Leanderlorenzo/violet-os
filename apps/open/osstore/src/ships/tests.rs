@@ -10,7 +10,7 @@ fn plain() {
 #[test]
 fn each_of_them_is_in_the_store_with_its_own_sign_and_picture() {
     let all = items();
-    assert_eq!(all.iter().map(|i| i.name.as_str()).filter(|n| *n != "Volume card").collect::<Vec<_>>(), ["A drop", "Only Violet", "A small tile", "A hole", "Black keys", "Once round", "Black inside", "Black bar", "Open letters", "Far side", "No bar", "Grey by day", "Wave", "Ivory", "Flower", "Blossom", "Dots", "At the left", "Out of focus", "Ring first", "Plain lens", "Her own light", "Firm sliders", "Small bolt", "Plain battery", "Wall", "By part", "Liquid words", "Round keys", "Smoke", "Hill", "Slim", "At your thumb", "From below", "At the side", "Loop", "Crayon", "Pebble", "Thread"]);
+    assert_eq!(all.iter().map(|i| i.name.as_str()).filter(|n| *n != "Volume card").collect::<Vec<_>>(), ["Glass", "Soft glass", "Only Violet", "A small tile", "A hole", "Black keys", "Once round", "Black inside", "Black bar", "Open letters", "Far side", "No bar", "Grey by day", "Wave", "Ivory", "Flower", "Blossom", "Dots", "At the left", "Out of focus", "Ring first", "Plain lens", "Her own light", "Round button", "Firm sliders", "Small bolt", "Plain battery", "Wall", "By part", "Liquid words", "Round keys", "Smoke", "A drop", "Hill", "Slim", "At your thumb", "From below", "At the side", "Loop", "Crayon", "Pebble", "Thread"]);
     assert_eq!(all.iter().filter(|i| i.repo.starts_with("icons/")).filter_map(|i| form(&i.repo)).map(|f| f.value).collect::<Vec<_>>(), sets::NAMES, "every set of the phone");
     let mut signs = violet::Canvas::new(120, 120);
     for i in &all {
@@ -142,57 +142,51 @@ fn round_keys_are_put_on_with_one_setting_and_shown_where_one_writes() {
     look::wear(look::Settings::default());
 }
 
-/// (The owner, 28 December, of the button at the foot of Home: "it feels a bit 2D flat".) Her own light is off until somebody puts it on; that and taking it off changes this one setting and nothing else, least of all the way she sits there.
+/// (The owner, 28 December, of the button at the foot of Home: "it feels a bit 2D flat"; 29 December, of A drop: "new default".) The drop is the phone's own, and each other look takes the place of the one before with this one setting: the way she
+/// comes stays what it was. Each of them brings the button where nothing of her sits, so nothing of the store asks for anything else; and what the phone is said and shown to have is what it has.
 #[test]
-fn her_button_is_lit_with_one_setting_of_its_own() {
+fn her_button_is_a_drop_until_somebody_chooses_another() {
     let _look = look::hold_worn();
     plain();
-    look::put_on("violet", "thumb");
-    // (and each other way her light goes there takes the place of the one before)
-    for way in ["brim", "across", "turn", "drop", "bare", "tile", "hole", "day"] {
+    assert!(look::look().is("button", "drop") && look::look().settings.violet_stands() && came("own.button/drop") && !came("own.button/round"));
+    assert!(kept(None).is_empty(), "nobody has chosen it, so it is not among what was put on");
+    for way in ["round", "brim", "across", "turn", "bare", "tile", "hole", "glass", "mist", "day"] {
         wear(form(&format!("own.button/{way}")).unwrap(), false, false, None);
-        assert!(look::look().is("button", way) && look::look().is("violet", "thumb") && kept(None).iter().filter(|k| k.part == "button").count() == 1, "{way}");
+        assert!(look::look().is("button", way) && look::look().is("violet", "side") && kept(None).iter().map(|k| k.part.as_str()).eq(["button"]), "{way}");
     }
     wear(without("own.button/day").unwrap(), false, true, None);
-    // (Soft light is no more: who had it put on has the plain button, and nothing in the store or in what is installed names it)
-    assert!(form("own.button/glow").is_none() && !items().iter().any(|i| i.name == "Soft light"));
-    look::wear(look::settings_from(&[look::PHONE_BASE, &[("button", "glow"), ("violet", "thumb")][..]].concat()));
-    assert!(look::look().is("button", "plain") && kept(None).iter().all(|k| k.part != "button"));
-    plain();
-    look::put_on("violet", "thumb");
-    // (each of them brings the button: nobody has to have "At your thumb" as well. So nothing of the store asks for that; what one's own phone looks like without it is Home, and no button that is not there; and once the look is gone it says that the
-    // button is, where she is not at the thumb anyway. What is on the phone is the look, and nothing one has not chosen)
+    // (two words that are no more: whoever has one of them stored has the phone's own, and nothing in the store or in what is installed names it)
+    for was in ["glow", "plain"] {
+        assert!(form(&format!("own.button/{was}")).is_none() && !items().iter().any(|i| i.name == "Soft light"));
+        look::wear(look::settings_from(&[look::PHONE_BASE, &[("button", was)][..]].concat()));
+        assert!(look::look().is("button", "drop") && kept(None).is_empty(), "{was}");
+    }
     let buttons: Vec<_> = items().into_iter().filter(|i| i.part == "button" && !came(&i.repo)).collect();
-    assert!(buttons.len() == crate::ships::look::OPTIONS.iter().find(|o| o.0 == "button").unwrap().1.len() - 1);
+    assert_eq!(buttons.len(), look::OPTIONS.iter().find(|o| o.0 == "button").unwrap().1.len() - 1);
     for i in &buttons {
         assert!(!i.text.contains("At your thumb") && i.text.contains("at the foot of Home"), "{}: {}", i.name, i.text);
         let form = form(&i.repo).unwrap();
-        for (thumb, before, gone) in [("side", None, "Violet\u{2019}s button is gone"), ("below", None, "Violet\u{2019}s button is gone"), ("thumb", Some("own.button/plain.png"), "Violet\u{2019}s button is plain again")] {
-            look::wear(look::settings_from(&[look::PHONE_BASE, &[("violet", thumb)][..]].concat()));
-            assert_eq!(shown(&i.repo, None).as_deref(), before, "{}, {thumb}", i.name);
-            assert!(look::look().settings.violet_stands() == (thumb == "thumb"));
+        for (all, stands) in [(vec![], true), (vec![("violet", "thumb")], true), (vec![("violet", "below")], false), (vec![("agentKey", "capsule")], false)] {
+            look::wear(look::settings_from(&[look::PHONE_BASE, &all].concat()));
+            // (where nothing of her stands it is Home as it looks now; and so it is beside what is of glass, whose picture is of all of Home, too)
+            let before = (stands && !["own.button/glass", "own.button/mist"].contains(&i.repo.as_str())).then_some("own.button/drop.png");
+            assert_eq!(shown(&i.repo, None).as_deref(), before, "{}, {all:?}", i.name);
+            assert_eq!(look::look().settings.violet_stands(), stands);
             let others = kept(None).len();
-            let Some(Word::Put { back, .. }) = told(form, f("button", "plain"), false) else { panic!("{}", i.name) };
-            assert!(back.wire().contains(gone), "{}", back.wire());
+            let Some(Word::Put { said, back, .. }) = told(form, f("button", "drop"), false) else { panic!("{}", i.name) };
+            assert!(said.wire().contains(&i.name) && back.wire().contains(if stands { "A drop is back" } else { "Violet\u{2019}s button is gone" }), "{}", back.wire());
             wear(form, false, false, None);
-            assert!(look::look().settings.violet_stands() && look::look().is("violet", thumb) && kept(None).len() == others + 1, "{}: it is there, and only it was put on", i.name);
+            assert!(look::look().settings.violet_stands() && kept(None).len() == others + 1, "{}: it is there, and only it was put on", i.name);
             assert_eq!(shown(&i.repo, None), Some(i.picture.clone()));
             // (while another one is tried, what was there before is what one's own phone shows)
-            let tried = Tried { form, before: f("button", "plain"), name: i.name.clone(), sign: i.sign.clone() };
+            let tried = Tried { form, before: f("button", "drop"), name: i.name.clone(), sign: i.sign.clone() };
             assert_eq!(shown(&i.repo, Some(&tried)).as_deref(), before);
             wear(without(&i.repo).unwrap(), false, true, None);
-            assert!(look::look().settings.violet_stands() == (thumb == "thumb") && kept(None).len() == others);
+            assert!(look::look().settings.violet_stands() == stands && kept(None).len() == others);
         }
     }
-    plain();
-    look::put_on("violet", "thumb");
-    let (repo, on) = ("own.button/lit", || (look::look().is("button", "lit"), look::look().is("violet", "thumb")));
-    assert_eq!((on(), shown(repo, None).as_deref(), came(repo), without(repo)), ((false, true), Some("own.button/plain.png"), false, Some(f("button", "plain"))));
-    let has = kept(None).len();
-    wear(form(repo).unwrap(), false, false, None);
-    assert!(on() == (true, true) && kept(None).len() == has + 1 && kept(None).iter().any(|k| k.name == "Her own light"));
-    wear(without(repo).unwrap(), false, true, None);
-    assert!(on() == (false, true) && kept(None).len() == has);
+    // (Time Machine: a day before any of it has the drop)
+    assert_eq!(of(&[]).into_iter().find(|f| f.key == "button"), Some(f("button", "drop")));
     look::wear(look::Settings::default());
 }
 

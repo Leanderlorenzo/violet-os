@@ -18,7 +18,8 @@
  *   Low MMIO  [0x00000000, 0x0f200000): TLMM GPIO80, QUPv3 SPI0, DWC3, QSCRATCH, IMEM
  *   Mid       [0x0f400000, 0xc0000000): MDSS Display FB (0x5c000000),
  *                                       Open Runtime pool piece 1 (0x80000000 512M),
- *                                       pstore log (0xaf000000)
+ *                                       pstore log (0xaf000000),
+ *                                       Camera's raw frames (0xb0000000..0xb2ffffff)
  *   High DRAM [0xc4000000, 0xf4000000): open apps' sockets (0xc4000000..0xc4a42fff),
  *                                       virtual devices + catalogs (0xc5000000..0xc58fffff),
  *                                       WLAN/ADSP/FastRPC windows (0xc5c01000..0xc77fffff),
@@ -27,7 +28,7 @@
  *                                       Open Runtime pool pieces 3 & 0 (0xd8000000 128M, 0xe0000000 256M),
  *                                       (a Vulkan image: pieces 2 & 3 are 0xc8000000 64M and 0xcc000000 32M,
  *                                       and the GPU's mesh lease 0xce000000 32M and 0xd8000000 128M)
- *                                       Camera frames + DMA (0xf0000000..0xf0ffffff),
+ *                                       Camera's previews (0xf0000000..0xf0bfffff),
  *                                       Fingerprint TA + SHM (0xf2000000..0xf2bfffff)
  *   Bank C Hi [0x100000000, 0x140000000): Open Runtime pool pieces 4 & 5 (2 x 512M).
  */
@@ -58,7 +59,12 @@ enum {
   FG_PA_ROOT_KEY    = 0xc5013000u,
   FG_PA_OPEN_LOG    = 0xc5220000u,
   FG_PA_APPS        = 0xd0000000u,
-  FG_PA_CAMERA      = 0xf0000000u,
+  FG_PA_CAMERA      = 0xf0000000u, /* previews: three slots of 2040 x 1536 */
+  FG_CAMERA_PREVIEW_BYTES = 0x00c00000u,
+  FG_PA_CAMERA_RAW  = 0xb0000000u, /* whole raw frames, 16 MiB each: the still's, then two */
+  FG_CAMERA_STILL_BYTES = 0x01000000u,
+  FG_CAMERA_RAW_BYTES = 0x03000000u,
+  FG_VA_CAMERA_RAW  = 0x0c000000u, /* in Camera, and the still's in the Open Runtime */
   FG_PA_FP_TA       = 0xf2000000u,
   FG_PA_FP_SHM      = 0xf2400000u,
   FG_PA_GPU_HANDOFF = FG_GPU_HANDOFF_PA,
@@ -3220,23 +3226,49 @@ static void fogona_camera_frame(unsigned off, seL4_Word frame_va, unsigned frame
     check(seL4_ARM_Page_Map(saved + k, procs[CAMERA].task.pd, frame_va + k * WINDOW_STEP,
                             seL4_AllRights, cache_attrs));
   }
-  if (off + (1u << frame_bits) == 0x400000u) {
-    /* Map 12 MiB cacheable TFE0 RDI0 DMA target (0xf0400000..0xf0ffffff) into CAMERA at 0x0b400000
-     * (holds both rear S5KJNS 2.8 MiB and front OV08F 10 MiB RAW10 frames) and hand its 6 x 2 MiB
-     * frame caps to CAMERA at slots 8..13 for page_invalidate(). */
-    for (unsigned d = 0; d < 0xc00000u; d += (1u << frame_bits)) {
-      device(CAMERA, FG_PA_CAMERA + 0x400000u + d, 0x0b400000u + d, frame_bits);
-      seL4_CPtr dma_cap = WINDOW_FIRST;
-      for (unsigned k = 0; k < WINDOW_COUNT; k++) {
-        check(seL4_ARM_Page_Unmap(dma_cap + k));
-        check(seL4_ARM_Page_Map(dma_cap + k, procs[CAMERA].task.pd, 0x0b400000u + d + k * WINDOW_STEP,
-                                seL4_AllRights, cache_attrs));
-      }
-      check(seL4_CNode_Copy(procs[CAMERA].task.caps, 8u + (d >> frame_bits), CAP_BITS,
-                            seL4_CapInitThreadCNode, dma_cap, SEL4_DEPTH, seL4_AllRights));
+  /* The rest of the previews' window, after the 4 MiB every board has: the same rights. */
+  for (unsigned more = 0x400000u; off == 0x200000u && more < FG_CAMERA_PREVIEW_BYTES; more += 0x200000u) {
+    device(CAMERA, FG_PA_CAMERA + more, 0x0b000000u + more, 21);
+    if (WINDOW_COUNT != 1) stop();
+    seL4_CPtr frame = WINDOW_FIRST;
+    check(seL4_ARM_Page_Unmap(frame));
+    check(seL4_ARM_Page_Map(frame, procs[CAMERA].task.pd, 0x0b000000u + more, seL4_AllRights, cache_attrs));
+    if (procs[OPEN_RT].task.pd) {
+      seL4_CPtr copy = next_slot++;
+      check(seL4_CNode_Copy(seL4_CapInitThreadCNode, copy, SEL4_DEPTH,
+                            seL4_CapInitThreadCNode, frame, SEL4_DEPTH, seL4_CanRead));
+      check(seL4_ARM_Page_Map(copy, procs[OPEN_RT].task.pd, 0x0b000000u + more, seL4_CanRead, cache_attrs));
     }
   }
   *frame_out = saved;
+}
+
+/* Camera's raw frames, which TFE0 alone writes (through the SMMU: loader/speaker_dma.rs
+ * fogona_camera_map gives it these 48 MiB and nothing else). Camera reads all three
+ * buffers, the Open Runtime only the first, the still's; neither may write, so no
+ * line of the processor's can ever go back over a frame. Cacheable: Camera drops the
+ * lines of a frame once it is whole (camera_port.rs drop_lines). Camera holds no
+ * capability to any of it. Called after FG_PA_LOG, whose address is below. */
+static void fogona_camera_raw(void) {
+#ifdef FOGONA_CAMERA_NO_RAW /* a trial image: build.py camera_parts_left_out */
+  return;
+#endif
+  if (!procs[CAMERA].task.pd) return;
+  device_attrs = seL4_ARM_PageCacheable;
+  for (unsigned off = 0; off < FG_CAMERA_RAW_BYTES; off += 0x200000u) {
+    mapping = &procs[CAMERA].task;
+    map_device_rights(FG_PA_CAMERA_RAW + off, FG_VA_CAMERA_RAW + off, 21, seL4_CanRead);
+    if (WINDOW_COUNT != 1) stop();
+    if (off < FG_CAMERA_STILL_BYTES && procs[OPEN_RT].task.pd) {
+      seL4_CPtr copy = next_slot++;
+      check(seL4_CNode_Copy(seL4_CapInitThreadCNode, copy, SEL4_DEPTH,
+                            seL4_CapInitThreadCNode, WINDOW_FIRST, SEL4_DEPTH, seL4_CanRead));
+      check(seL4_ARM_Page_Map(copy, procs[OPEN_RT].task.pd, FG_VA_CAMERA_RAW + off,
+                              seL4_CanRead, seL4_ARM_PageCacheable | seL4_ARM_ExecuteNever));
+    }
+  }
+  device_attrs = 0;
+  mapping = &bootstrap;
 }
 
 static void fogona_display_map(void) {
@@ -3304,9 +3336,10 @@ static void fogona_display_map(void) {
   __asm__ volatile("dsb sy" ::: "memory");
   fg_trace->magic = FG_TRACE_MAGIC;
   fg_log_mapped = 1;
+  fogona_camera_raw();
 #ifdef FOGONA_GPU
   /* Map the GPU's DRAM uncached into the GPU service after Camera
-   * (0xf0000000..0xf0ffffff), strictly ascending: 0xf1000000..0xf1ffffff here and
+   * (0xf0000000..0xf0bfffff), strictly ascending: 0xf1000000..0xf1ffffff here and
    * its buffer pool 0xf2c00000..0xf3ffffff below, around the Fingerprint service's
    * 0xf2000000..0xf2bfffff, which the GPU service never maps. The 4 KiB handoff
    * page (0xf103f000) is shared RO into bootstrap for USB diagnostics. */
@@ -3336,7 +3369,7 @@ static void fogona_display_map(void) {
 #ifdef FOGONA_FP_SERVICE
   if (procs[FINGERPRINT].task.pd) {
     /* Carve and map strictly ascending PA inside [0xf0000000, 0xf4000000) after
-     * Camera (0xf0000000..0xf0ffffff), between the GPU's 0xf1000000..0xf1ffffff and
+     * Camera (0xf0000000..0xf0bfffff), between the GPU's 0xf1000000..0xf1ffffff and
      * its buffer pool at 0xf2c00000..0xf3ffffff, below kernel RAM at 0xf4000000:
      *   0xf2000000..0xf23fffff (4 MiB RO cacheable): signed fpctzapp.fpta staged by loader
      *   0xf2400000..0xf2bfffff (8 MiB RW uncached):  SHMBridge DMA region */

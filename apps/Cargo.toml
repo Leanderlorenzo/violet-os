@@ -3,7 +3,7 @@
 # ordinary Linux program; lib/violet is their shared crate.
 [workspace]
 resolver = "2"
-members = ["lib/violet", "lib/atlas", "open/missions", "open/myviolet", "open/compass", "open/maps", "open/agent", "open/bitchat", "open/home", "open/calculator", "open/chess", "open/arcade", "open/meld", "open/hypernova", "open/moonlander", "open/violet3d", "open/community", "open/health", "open/pixels", "open/notes", "open/recorder", "open/store", "open/osstore", "open/music", "open/settings", "open/topedge",
+members = ["lib/violet", "lib/atlas", "open/missions", "open/myviolet", "open/compass", "open/maps", "open/agent", "open/bitchat", "open/home", "open/calculator", "open/chess", "open/arcade", "open/meld", "open/hypernova", "open/moonlander", "open/violet3d", "open/community", "open/health", "open/pixels", "open/notes", "open/recorder", "open/camera", "open/store", "open/osstore", "open/music", "open/settings", "open/topedge",
            "../targets/qemu/open-test-apps/sounds",
            "shield-demo/notes", "shield-demo/photosync", "shield-demo/themes"]
 
@@ -46,6 +46,13 @@ opt-level = 3
 opt-level = 3
 
 [profile.release.package.violet3d]
+opt-level = 3
+
+# Camera draws whole pictures and decodes them at their full size.
+[profile.release.package.camera]
+opt-level = 3
+
+[profile.release.package.jpeg-decoder]
 opt-level = 3
 
 [profile.host-test]

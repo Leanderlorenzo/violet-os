@@ -170,7 +170,7 @@ fn a_film_of_a_thumb_over_the_four() {
         t.changed(true);
         t.draw(&mut within, all);
         let mut out = vec![0; 720 * 1600];
-        t.lay(&within.cv, &mut out, all);
+        t.lay(&within, &mut out, all);
         let mut raw = b"P6 720 480 255\n".to_vec();
         raw.extend(out[1120 * 720..].iter().flat_map(|c| [16, 8, 0].map(|s| ((c >> s & 255) + 0xD4 * (255 - (c >> 24)) / 255).min(255) as u8)));
         std::fs::write(std::path::Path::new(&dir).join(format!("four-{n:02}.ppm")), raw).unwrap();

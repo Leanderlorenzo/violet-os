@@ -58,7 +58,7 @@ const PARTS: [Part; 19] = [
     Part { at: "own.lens/", key: "lens", category: 0, came: "own.lens/glass.png", back: ("Your glass is back", "lens"), asks: "Change what stands over my finger in a text. Start from NAME and change this: ", dark: false, seen_in: "faceplate-notes" },
     Part { at: "own.talk/", key: "talk", category: 0, came: "own.talk/middle.png", back: ("Words stand in the middle", "letters"), asks: "Change how your words stand while we talk. Start from NAME and change this: ", dark: true, seen_in: "" },
     Part { at: "own.store/", key: "osfront", category: 0, came: "own.store/all.png", back: ("Your store is back", "system"), asks: "Change the first page of my OS Store. Start from NAME and change this: ", dark: false, seen_in: "osstore" },
-    Part { at: "own.button/", key: "button", category: 0, came: "own.button/plain.png", back: ("Violet\u{2019}s button is plain again", "round"), asks: "Change the button you sit in on Home. Start from NAME and change this: ", dark: false, seen_in: "" },
+    Part { at: "own.button/", key: "button", category: 0, came: "own.button/drop.png", back: ("Violet\u{2019}s button is a drop again", "round"), asks: "Change the button you sit in on Home. Start from NAME and change this: ", dark: false, seen_in: "" },
     Part { at: "own.words/", key: "words", category: 0, came: "own.words/plain.png", back: ("Words are plain again", "letters"), asks: "Change the words over my keyboard. Start from NAME and change this: ", dark: false, seen_in: "faceplate-notes" },
     Part { at: "own.bar/", key: "storebar", category: 0, came: "own.bar/grey.png", back: ("The App Store\u{2019}s bar is back", "look"), asks: "Change the bar at the foot of my App Store. Start from NAME and change this: ", dark: false, seen_in: "store" },
 ];
@@ -67,10 +67,10 @@ fn parts() -> impl Iterator<Item = &'static Part> {
     PARTS.iter().filter(|p| worn::parts().any(|w| w.0 == p.key))
 }
 const ICONS: usize = 0;
-/// Her button (it is there with each of its looks but the plain one: look.rs `violet_stands`), and whether she stands there without one.
+/// Her button; and whether it stands on Home without anybody having chosen what it is (look.rs `violet_stands_unasked`), where she comes in this way.
 const BUTTON: &str = "button";
-fn at_thumb(form: Form) -> bool {
-    (form.key, form.value) == ("violet", "thumb")
+fn stands_with(violet: &str) -> bool {
+    violet == "thumb" || violet == "side" && look::look().is("agentKey", "off")
 }
 
 /// The line in the middle of the phone, its drop too.
@@ -106,8 +106,11 @@ const LIKED: i64 = 1_798_455_600;
 const EVENING: i64 = 1_798_480_800;
 /// And that night (version 28): four things her button can be. (Soft light, a sixth way for its light, was here for an evening: "that looks weird", the owner.)
 const NIGHT: i64 = 1_798_491_600;
-const ALL: [One; 40] = [
-    One { part: 16, id: "drop", name: "A drop", line: "Black on the glass\u{2019}s edge", text: "Violet\u{2019}s button is a drop of black that stands on the lower edge of the glass, and her ring lights it. Touch it: it swells, lets go of the edge and opens. As it closes it flows back. It stands at the foot of Home.", sign: "round", made: NIGHT + 3, cut: [0.0, 0.5] },
+/// The morning of 29 December (version 29): Violet of glass. ("And then glass violet, and then a glass violet with soft background blur too.")
+const GLASS: i64 = 1_798_524_000;
+const ALL: [One; 43] = [
+    One { part: 16, id: "glass", name: "Glass", line: "Violet in a drop of glass", text: "Violet\u{2019}s button is a drop of clear glass at the foot of Home. You see your page through it, bent at the rim, and it moves as you scroll. Her ring is dark on what is light and white on what is dark. Touch it: it fills with black and opens.", sign: "round", made: GLASS + 1, cut: [0.0, 0.5] },
+    One { part: 16, id: "mist", name: "Soft glass", line: "Your page blurred behind her", text: "Violet\u{2019}s button is a drop of glass at the foot of Home, and your page is out of focus behind it, with a little milk by day. It moves as you scroll. Touch it: it fills with black and opens.", sign: "round", made: GLASS, cut: [0.0, 0.5] },
     One { part: 16, id: "bare", name: "Only Violet", line: "Her ring, and no button", text: "There is no button any more, only Violet\u{2019}s ring on your page, black by day and white in the dark. Touch her, and the black fills her ring and opens. She stands at the foot of Home.", sign: "round", made: NIGHT + 2, cut: [0.0, 0.5] },
     One { part: 16, id: "tile", name: "A small tile", line: "As flat as your other tiles", text: "Violet sits in a small tile, in the tone of your other tiles and with a gap round it as between them. Touch it, and it turns black and opens. It stands at the foot of Home.", sign: "round", made: NIGHT + 1, cut: [0.0, 0.5] },
     One { part: 16, id: "hole", name: "A hole", line: "Violet, deep in your page", text: "The page is cut open: you see how thick it is, and Violet deep down in it. Touch her and she comes up. It is at the foot of Home.", sign: "round", made: NIGHT + 0, cut: [0.0, 0.5] },
@@ -129,6 +132,7 @@ const ALL: [One; 40] = [
     One { part: 11, id: "ring", name: "Ring first", line: "Violet\u{2019}s ring, then her word", text: "At the top Violet\u{2019}s ring stands before the camera and her word behind it: Listening, Thinking, Building.", sign: "round", made: LIKED + 10, cut: [0.0, 0.5] },
     One { part: 13, id: "letter", name: "Plain lens", line: "Large letters, no glass", text: "Move an end of marked text, and the words under your finger stand over it, large, on plain grey and not under glass. Touch a word twice, then pull a black dot.", sign: "lens", made: LIKED + 9, cut: [0.0, 0.5] },
     One { part: 16, id: "lit", name: "Her own light", line: "Violet lights her button", text: "Violet\u{2019}s ring lights the black button it sits in, and the light goes round with it. It stands at the foot of Home. Touch the button and it gets brighter.", sign: "round", made: LIKED + 8, cut: [0.0, 0.5] },
+    One { part: 16, id: "round", name: "Round button", line: "Violet in a black round", text: "Violet\u{2019}s button is a plain black round with her ring in it, a little above the lower edge of the glass. It stands at the foot of Home.", sign: "round", made: LIKED + 7, cut: [0.0, 0.5] },
     One { part: 8, id: "firm", name: "Firm sliders", line: "Sliders that do not swing", text: "Volume, brightness and every other slider go where you leave them and stand there. At their ends they stop, and nothing gives.", sign: "pill", made: LIKED + 2, cut: MIDDLE },
     One { part: 9, id: "both", name: "Small bolt", line: "Number stays while charging", text: "The battery keeps its number while it charges, with a small bolt beside it.", sign: "look", made: LIKED + 1, cut: [0.0, 0.5] },
     One { part: 9, id: "plain", name: "Plain battery", line: "No number in it", text: "The battery at the top without its number. How full it is you still see, and while it charges the bolt is there as ever.", sign: "look", made: LIKED, cut: [0.0, 0.5] },
@@ -138,10 +142,11 @@ const ALL: [One; 40] = [
     One { part: 6, id: "round", name: "Round keys", line: "A rounder keyboard", text: "The keys of the keyboard are rounder, a little larger and closer to each other. Touch the text of a note to see them.", sign: "keyboard", made: KEYS, cut: MIDDLE },
     One { part: 5, id: "card", name: "Volume card", line: "Volume at the top", text: "The volume shows itself in a card at the top of the screen, and not at the side by its keys. Press a volume key to see it.", sign: "volume", made: CARD, cut: [0.0, 0.5] },
     One { part: 4, id: "smoke", name: "Smoke", line: "The text menu, see-through", text: "The menu over a word is like dark glass: what lies under it shows through. Touch a word twice to see it.", sign: "words", made: LATE, cut: MIDDLE },
+    One { part: 16, id: "drop", name: "A drop", line: "Black on the glass\u{2019}s edge", text: "Violet\u{2019}s button as she comes with it: a drop of black at the foot of Home that stands on the lower edge of the glass, lit by her ring. Touch it: it swells, lets go of the edge and opens. As it closes it flows back.", sign: "round", made: NEW + 5, cut: [0.0, 0.5] },
     One { part: 1, id: "hill", name: "Hill", line: "Control center, side to side", text: "The control center as Violet comes with it: from side to side, and its lower edge one soft hill.", sign: "pill", made: NEW + 4, cut: MIDDLE },
     One { part: 1, id: "slim", name: "Slim", line: "A narrow control center", text: "The control center with room at both sides. Pull on it, and it becomes all of the screen, and Violet.", sign: "pill", made: NEW + 3, cut: MIDDLE },
-    One { part: 2, id: "thumb", name: "At your thumb", line: "Violet at the foot of Home", text: "Violet sits at the foot of Home, right at your thumb. Touch her and slide to Talk, Build, Mod or Other. In an app you hold the side key.", sign: "thumb", made: NEW + 2, cut: [0.0, 0.5] },
-    One { part: 2, id: "below", name: "From below", line: "Pull Violet up on Home", text: "On Home, swipe up from the lower edge. Violet comes up with your finger, and you slide on to Talk, Build, Mod or Other. In an app you hold the side key.", sign: "gesture", made: NEW + 1, cut: [0.0, 0.5] },
+    One { part: 2, id: "thumb", name: "At your thumb", line: "The side key leads there too", text: "Hold the side key in any app, and Violet comes up out of the lower edge of the glass, right at your thumb, and not out of the side. Slide to Talk, Build, Mod or Other. On Home you touch her where she stands.", sign: "thumb", made: NEW + 2, cut: [0.0, 0.5] },
+    One { part: 2, id: "below", name: "From below", line: "Pull Violet up on Home", text: "Nothing stands at the foot of Home. Swipe up from the lower edge. Violet comes up with your finger, and you slide on to Talk, Build, Mod or Other. In an app you hold the side key.", sign: "gesture", made: NEW + 1, cut: [0.0, 0.5] },
     One { part: 3, id: "stays", name: "At the side", line: "Violet stays at the side", text: "While Violet listens her black stays at the side, by the side key, wherever you called her. Pull on it and her page opens, push it back and she goes.", sign: "edge", made: NEW, cut: MIDDLE },
     One { part: ICONS, id: "loop", name: "Loop", line: "Icons in one thin line", text: "Every icon on your phone, each drawn in one go with a small loop where the line turns.", sign: "", made: SETS + 3, cut: MIDDLE },
     One { part: ICONS, id: "crayon", name: "Crayon", line: "Icons in thick crayon", text: "Every icon on your phone, drawn with a thick crayon.", sign: "", made: SETS + 2, cut: MIDDLE },
@@ -152,7 +157,7 @@ const MAKER: &str = "Leanderlorenzo";
 
 /// Their pictures, drawn by the applications themselves, 408 by 907, dot for dot what a page shows (tools/osstore_pictures.py). What is in `stand-in` is drawn on the canvas,
 /// until an application can.
-const PICTURES: [(&str, &[u8]); 54] = [
+const PICTURES: [(&str, &[u8]); 56] = [
     ("home", include_bytes!("ships/home.png")),
     ("icons/loop.png", include_bytes!("ships/loop.png")),
     ("icons/crayon.png", include_bytes!("ships/crayon.png")),
@@ -196,12 +201,14 @@ const PICTURES: [(&str, &[u8]); 54] = [
     ("own.store/all.png", include_bytes!("ships/storeall.png")),
     ("own.store/wall.png", include_bytes!("ships/storewall.png")),
     ("own.store/parts.png", include_bytes!("ships/storeparts.png")),
-    ("own.button/plain.png", include_bytes!("ships/plainbutton.png")),
+    ("own.button/round.png", include_bytes!("ships/roundbutton.png")),
     ("own.button/lit.png", include_bytes!("ships/litbutton.png")),
     ("own.button/drop.png", include_bytes!("ships/dropbutton.png")),
     ("own.button/bare.png", include_bytes!("ships/barebutton.png")),
     ("own.button/tile.png", include_bytes!("ships/tilebutton.png")),
     ("own.button/hole.png", include_bytes!("ships/holebutton.png")),
+    ("own.button/glass.png", include_bytes!("ships/glassbutton.png")),
+    ("own.button/mist.png", include_bytes!("ships/mistbutton.png")),
     ("own.button/brim.png", include_bytes!("ships/brimbutton.png")),
     ("own.button/across.png", include_bytes!("ships/acrossbutton.png")),
     ("own.button/turn.png", include_bytes!("ships/turnbutton.png")),
@@ -380,8 +387,12 @@ pub fn kept(tried: Option<&Tried>) -> Vec<Kept> {
 pub fn shown(repo: &str, tried: Option<&Tried>) -> Option<String> {
     let part = part_of(repo).filter(|p| p.came != "home")?;
     let now = on(tried).find(|f| f.key == part.key).and_then(of_form);
-    // (nobody has a plain button who has not got her at the thumb: there is none, and it is Home as it looks now)
-    if part.key == BUTTON && now.is_none_or(One::came) && !on(tried).any(at_thumb) {
+    // (where nothing of her sits on Home there is no button to show: it is Home as it looks now)
+    if part.key == BUTTON && now.is_none_or(One::came) && !on(tried).any(|f| f.key == "violet" && stands_with(f.value)) {
+        return None;
+    }
+    // (what is of glass is shown on all of Home, and so is the phone's own beside it then)
+    if part.key == BUTTON && now.is_none_or(One::came) && at(repo).is_some_and(|o| ["glass", "mist"].contains(&o.id)) {
         return None;
     }
     let now = now.map(|o| format!("{}.png", o.at().repo));
@@ -425,9 +436,9 @@ fn told(form: Form, was: Form, off: bool) -> Option<Word> {
         _ => return None,
     };
     let back = match old {
-        Some(o) => Say::note(&format!("{} is back", o.name), "").sign(&o.sign()),
         // (her button goes with its look, where she was not there before)
-        None if form.key == BUTTON && !Form::on("violet").is_some_and(at_thumb) => Say::note("Violet\u{2019}s button is gone", "").sign("round"),
+        Some(o) if o.came() && form.key == BUTTON && !Form::on("violet").is_some_and(|f| stands_with(f.value)) => Say::note("Violet\u{2019}s button is gone", "").sign("round"),
+        Some(o) => Say::note(&format!("{} is back", o.name), "").sign(&o.sign()),
         None => PARTS.iter().find(|p| p.key == form.key).map(|p| Say::note(p.back.0, "").sign(p.back.1))?,
     };
     (form != was).then_some(Word::Put { before: was, said, back })

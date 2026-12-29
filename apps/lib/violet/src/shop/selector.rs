@@ -1,19 +1,21 @@
 //! The white shape that says which of several is chosen, and that a finger takes from one to the next: one piece of code for every bar and card in the two stores. (The owner, 28 December 2026: "I also like that they have haptic feel
 //! while changing the category, but the selector should also have some animation and feedback on that". Its measures: docs/design/os-store/v27.md, "The selector".)
 //!
-//! It has weight. A finger comes, and it is with it at once, and a shade darker. It goes with the finger one to one. Fast, it is drawn out along its way and as much slimmer across. Let go of, it falls into the nearest place, past it once.
-//! Tapped, it flies there in the same way. Nothing gets larger for a finger, neither it nor what is written in it (the owner, 28 December, of version 27 where both did: "I like the physical feeling when I switch between these, but I don't
+//! It is lifted and set down (1092 of the canvas, v29). A finger comes, and it is with it after four pictures, a little darker, with a soft shade under it: it lies on the finger now, not in the card. It goes with the finger one to one. Let go of,
+//! it goes to the nearest place and is set down there, softly, and never past it: the shade goes as it lies again. Tapped, it goes there in the same way. (It was heavier until then, drawn out by a quarter and past its place once. The owner, 29
+//! December: "too bouncy … still feels a bit cheap and not sophisticated and visually stimulating in a subtle way"; the pace is the iPhone's, docs/design/os-store/v29.md, "Measured", 1.) Nothing gets larger for a finger, neither it nor what is written in it (the owner, 28 December, of version 27 where both did: "I like the physical feeling when I switch between these, but I don't
 //! want them to have this lens effect that the one that I'm hovering over basically is larger"). Where it says which of several pages is in front, it goes with
 //! those as long as nobody touches it itself.
 //!
 //! It knows only the way it goes on, in points: along a bar that is x, down a card y. What it lies in draws it (`Seen`).
+use super::shade::{self, Lies};
 use crate::{
     canvas::mix_w,
     faceplate::{
         spring::{rubberband, spring, Motion},
         tokens::Spring,
     },
-    Color,
+    Canvas, Color,
 };
 use std::time::Instant;
 
@@ -21,17 +23,19 @@ use std::time::Instant;
 pub type Place = (f32, f32);
 
 /// It is with a finger; let go of it falls into its place; its shade comes under a finger, and goes.
-const TAKES: Spring = spring(0.22, 0.86);
-const FALLS: Spring = spring(0.36, 0.74);
+const TAKES: Spring = spring(0.13, 0.95);
+const FALLS: Spring = spring(0.30, 0.92);
 const PRESSED: Spring = spring(0.14, 1.0);
-const FREE: Spring = spring(0.30, 1.0);
+const FREE: Spring = spring(0.34, 1.0);
 /// Its pace is evened: a finger is told of in steps.
 const PACE: Spring = spring(0.12, 1.0);
 /// Under a finger it has so much of the ink that is written on it (`Seen::tone`).
-const SHADE: f32 = 0.05;
-/// Drawn out it is so much longer, and as much slimmer across, but never by more than this (what is as wide as a card would lose a fifth of that). At this pace (points a second) it is nearly two thirds of the way there.
-const DRAWN: f32 = 0.25;
-const SLIMMER: f32 = 10.0;
+const SHADE: f32 = 0.04;
+/// And so much shade lies under it at the most.
+const LIFTED: f32 = 0.13;
+/// Drawn out it is so much longer, and as much slimmer across, but never by more than this on each side: one hardly sees it, and feels that it goes. At this pace (points a second) it is nearly two thirds of the way there.
+const DRAWN: f32 = 0.08;
+const SLIMMER: f32 = 1.6;
 const FAST: f32 = 520.0;
 /// Past the first and the last it gives so little.
 const GIVES: f32 = 12.0;
@@ -39,7 +43,7 @@ const GIVES: f32 = 12.0;
 const THROWN: f32 = 0.02;
 const AT_MOST: f32 = 14.0;
 /// It takes so much of a hand's speed along (points a second), and so much more for each point it still has to go.
-const CARRIED: (f32, f32) = (200.0, 10.0);
+const CARRIED: (f32, f32) = (120.0, 7.0);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum By {
@@ -93,6 +97,12 @@ impl Seen {
     /// Its colour now, where it is `light` at rest and `ink` is what is written on it.
     pub fn tone(&self, light: Color, ink: Color) -> Color {
         mix_w(light, ink, (SHADE * self.pressed.clamp(0.0, 1.0) * 256.0).round() as u32)
+    }
+    /// The shade under it while a finger has it: drawn before it, where it lies at `at` (left, top, width, height), so soft as there is room for round it. In the dark it only gets lighter (`tone`).
+    pub fn lifted(&self, cv: &mut Canvas, at: [f32; 4], room: f32, night: bool, there: f32) {
+        if !night && self.pressed > 0.0 {
+            shade::under(cv, at, at[2].min(at[3]) / 2.0, Lies { down: 0.3 * room, soft: 0.8 * room, much: LIFTED }, self.pressed * there);
+        }
     }
     /// So much of the way to another one of its kind.
     pub fn to(&self, other: Seen, t: f32) -> Seen {

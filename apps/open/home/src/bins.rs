@@ -34,7 +34,9 @@ const LETS_OUT: Spring = spring::spring(0.14, 1.0);
 const TURNS: Spring = spring::spring(0.26, 1.0);
 /// One of them comes beside the others, or goes, and they make room for that.
 const MOVES: Spring = spring::spring(0.42, 1.0);
-/// The middle of what stands in it, and how far all of it is under the glass before it comes (points). (Two of them stand 118 apart; it was 132 until version 28: the owner, 28 December, "I think they can move slightly closer together. I want to keep
+/// Where two of them stand: 51 points between "Remove" and "Open source", as there were between the larger words.
+pub const PAIR: [f32; 2] = [123.0, 237.0];
+/// The middle of what stands in it, and how far all of it is under the glass before it comes (points). (Two of them stood 132 apart until version 28: the owner, 28 December, "I think they can move slightly closer together. I want to keep
 /// the space, but just slightly closer to each other".)
 const Y: f32 = 767.0;
 const UNDER: f32 = 104.0;
@@ -116,8 +118,8 @@ impl Bins {
         }
         let at: &[f32] = match with.len() {
             1 => &[180.0],
-            2 => &[121.0, 239.0],
-            _ => &[70.0, 180.0, 290.0],
+            2 => &PAIR,
+            _ => &[72.0, 180.0, 288.0],
         };
         for h in self.heads.iter_mut().filter(|h| !with.iter().any(|w| w.0 == h.which)) {
             aims(&mut h.here, 0.0, now);
@@ -278,12 +280,12 @@ impl Bins {
         let far = self.heads.last().map_or(0.0, |h| h.at.value) - self.heads.first().map_or(0.0, |h| h.at.value);
         let n = self.heads.first().map_or(0.0, |h| h.open.value) * (1.0 - wide);
         let mix = |one: f32, more: f32| one + (more - one) * wide;
-        l.add(part(180.0, mix(782.0, 784.5) - 8.0 * n, mix(86.0, far + 78.0) + 12.0 * n, mix(88.0, 71.0) + 10.0 * n, mix(88.0, 85.0)));
+        l.add(part(180.0, mix(779.5, 782.5) - 8.0 * n, mix(86.0, far + 78.0) + 12.0 * n, mix(88.0, 71.0) + 10.0 * n, mix(88.0, 85.0)));
         for h in &self.heads {
             let (n, k) = (h.open.value, wide * h.here.value.clamp(0.0, 1.0));
             if k > 0.01 {
                 // (one that goes melts into the middle: shrinking where it stood it left a knob on the slope)
-                l.add(part(180.0 + (h.at.value - 180.0) * h.here.value.clamp(0.0, 1.0), 782.5 - 15.0 * n, (88.0 + 24.0 * n) * k, (71.0 + 22.0 * n) * k, 68.0 * k));
+                l.add(part(180.0 + (h.at.value - 180.0) * h.here.value.clamp(0.0, 1.0), 780.5 - 15.0 * n, (88.0 + 24.0 * n) * k, (71.0 + 22.0 * n) * k, 68.0 * k));
             }
         }
         Some(l)

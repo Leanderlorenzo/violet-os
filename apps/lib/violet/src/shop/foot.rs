@@ -2,9 +2,10 @@
 //! the new layout, but … when I click on the categories button it opens, it opens not nicely, it lifts but off balance weirdly … padding rules for containers inside containers … not enough corner radius and it looks not smoothly gentle …
 //! I don't want this to be black but more grey, and the active pill can be white".
 //!
-//! **The key becomes the card** (faceplate/pours.rs, as a menu of the iPhone's comes out of its key). One body, one spring: its right and its lower edge are the key's and stand still, and it is a black drop that gets large, grey and has the
-//! card's corners. What is written lies on it and goes with it, as large as it is by then, out of focus at first; the key's sign goes with it too. Nothing is uncovered. It goes back the same way, from wherever it is. Time Machine's key stays
-//! where it is, and the card comes over it.
+//! **The key becomes the card** (faceplate/pours.rs, by the law of the iPhone's menus, docs/design/os-store/v29.md, "Measured", 1). The key gets small, and out of its middle comes the card, joined to it by a neck, a round drop first; it goes up a
+//! little beyond its place, is caught, and its corners come last. The key is black and the card grey: the two have one tone in every picture (`of_two_tones`). What is written lies on it and goes with it, as large as it is by then, out of focus at
+//! first. It goes back the same way, from wherever it is, as fast as it is thrown. By day a soft shade lies under it (shade.rs), in the dark none: there it is told by its grey. Time Machine's key goes as the card comes over it. (Until version 29 it
+//! was one body whose right and lower edge stood still, and its key swung. The owner, 29 December: "the bounce is too much … still feels a bit cheap and not sophisticated".)
 //!
 //! **About one centre** (docs/design/os-store/v27.md, the rules for a container in a container): a row is a capsule 50 high, so 25 round; it lies 10 in from the card on every side; so the card is 35 round, with the curve of Home's tiles, and
 //! between the two there is the same all along the bend. What is written in a row begins 16 from its own edge. The search is another group: 10 further from the kinds than they are from each other. It is the keyboard's grey, as all that floats.
@@ -16,6 +17,7 @@ use super::{
     bar::{HIGH, TOP, W, X},
     parts::{self as p, Look},
     selector::{Place, Seen},
+    shade::{self, Lies},
 };
 use crate::{
     canvas::mix_w,
@@ -28,10 +30,14 @@ use crate::{
 /// Between the two keys, and between the two of the lowest row; and how wide Time Machine's is.
 pub const APART: f32 = 4.0;
 pub const OTHER: f32 = W - HIGH - APART;
+/// The page behind them has gone into its own ground so far under their upper edge (`bar::before`): it still shows a little where they are round, so no strip of ground stands over them.
+pub const SINKS: f32 = 8.0;
 /// How high a row is, how far it lies in the card, and how much further one group is from the other.
 pub const ROW: f32 = 50.0;
 pub const IN: f32 = 10.0;
 const GROUPS: f32 = 10.0;
+/// So far over its place something of the card is seen at the most.
+const BEYOND: f32 = 60.0;
 /// How round the card is, and the key it grows out of.
 const ROUND: f32 = ROW / 2.0 + IN;
 const KEY_ROUND: f32 = HIGH / 2.0;
@@ -51,8 +57,11 @@ pub const ALL: &str = "kinds";
 const WELL: [Color; 2] = [0xFFCA_CACA, 0xFF38_3838];
 /// What could be written there, of the ink.
 const COULD: f32 = 0.8;
-/// Time Machine's key is under the card from here on, but for a hair of its corner (of the card's way).
-const COVERED: [f32; 2] = [0.985, 0.999];
+/// Time Machine's key goes as the card comes over it (of the card's way): the card lies on the page then, and not on a key of which a corner looks out.
+const COVERED: [f32; 2] = [0.38, 0.82];
+/// The shade under the card by day (shade.rs), and by when it is there (of its way). In the dark there is none.
+const LIES: Lies = Lies { down: 6.0, soft: 18.0, much: 0.10 };
+const LAID: [f32; 2] = [0.05, 0.40];
 
 /// What of it a finger touches. (Time Machine's key is not its.)
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -87,7 +96,8 @@ pub struct Foot<'a> {
     pub gone: Option<(&'static str, f32)>,
     pub drawn: f64,
     pub still: bool,
-    /// How the keys stand under a finger: Time Machine's, the search, and the way back.
+    /// How the keys stand under a finger: the round one, Time Machine's, the search, and the way back.
+    pub key: Pressed,
     pub time: Pressed,
     pub search: Pressed,
     pub cross: Pressed,
@@ -115,9 +125,15 @@ pub fn places(rows: usize) -> Vec<Place> {
     (0..rows).map(|n| (TOP + middle(n, rows), ROW)).collect()
 }
 
-/// So far up the glass anything of it may be seen with so many kinds in it (the white shape, drawn out, a little over its edge).
+/// So far up the glass anything of it may be seen with so many kinds in it: the card goes beyond its place on its way, and a finger may pull it; and its shade.
 pub fn highest(rows: usize) -> f32 {
-    TOP + HIGH - card(rows) - 8.0
+    TOP + HIGH - card(rows) - BEYOND
+}
+
+/// The key, and the card it becomes, where the foot's upper edge is at `y`; with so many kinds in it, or so far (`open`) only the field. (Without their tones.)
+pub fn shapes(y: f32, rows: usize, open: f32) -> [Shape; 2] {
+    let whole = mix(card(rows), ROW + 2.0 * IN, open);
+    [Shape::round([X + W - HIGH, y, HIGH, HIGH], 0), Shape { at: [X, y + HIGH - whole, W, whole], corner: ROUND, tone: 0 }]
 }
 
 impl Foot<'_> {
@@ -160,6 +176,12 @@ impl Foot<'_> {
         let row = (y - self.row(0)) / ROW + 0.5;
         (row > -0.6).then(|| (row.max(0.0) as usize).min(n - 1))
     }
+    /// How far a finger is beyond the card (points, across and down). None: it is on it.
+    pub fn beyond(&self, x: f32, y: f32) -> Option<[f32; 2]> {
+        let foot = self.y + HIGH;
+        let by = [x - x.clamp(X, X + W), y - y.clamp(foot - card(self.rows.len()), foot + st::FOOT_BOTTOM)];
+        (by != [0.0; 2]).then_some(by)
+    }
     /// Where a key of it is.
     pub fn place(&self, part: Part) -> [f32; 4] {
         match part {
@@ -175,11 +197,10 @@ impl Foot<'_> {
     /// `says`: what stands on Time Machine's key, in that colour, so much of it. `field`: the search's, if that is open.
     pub fn draw(&self, cv: &mut Canvas, f: &Typography, says: &dyn Fn(&mut Canvas, Color, f32), field: Option<&Field>) {
         let (look, night) = (Look::DARK, cv.is_dark());
-        let (black, white) = (cv.toned(look.rest), cv.toned(look.ink));
-        let down = cv.toned(st::pressed_fill(look.rest, look.down, self.time.tone));
+        let white = cv.toned(look.ink);
+        let [down, key] = [self.time, self.key].map(|k| cv.toned(st::pressed_fill(look.rest, look.down, k.tone)));
         // (from here on every colour is what it says)
         cv.as_it_is(|cv| {
-            // (the card comes over it, and then it is under that: only its corner would look out)
             let there = 1.0 - ramp(self.pour.far(), COVERED);
             if there > 0.0 {
                 let (x, y, w, h) = self.time.rect(X, self.y, OTHER, HIGH);
@@ -187,12 +208,17 @@ impl Foot<'_> {
                 fp::riding(cv, self.y, |cv| says(cv, white, there));
             }
             let [grey, light, ink] = keyboard::floats(night);
-            let pour = self.pour(black, grey);
+            let pour = self.pour(key, grey);
             let inside = |cv: &mut Canvas| {
                 if pour.gone() {
                     // (as round as the key beside it)
-                    cv.round_rect(st::rect(KEY - KEY_ROUND, self.y, HIGH, HIGH), KEY_ROUND * SCALE, black);
+                    let [x, y, w, h] = pour.key.at;
+                    cv.round_rect(st::rect(x, y, w, h), h / 2.0 * SCALE, pour.key.tone);
                 } else {
+                    if !night {
+                        let body = pour.body();
+                        shade::under(cv, body.at, body.corner, LIES, ramp(pour.far(), LAID));
+                    }
                     pour.draw(cv, [0, 0], self.what(), |cv, dx, dy| self.write(cv, f, [dx, dy].map(|v| v as f32 / SCALE), [light, ink, WELL[usize::from(night)]]));
                 }
                 self.key_sign(cv, &pour, white);
@@ -208,9 +234,10 @@ impl Foot<'_> {
     }
     /// It with its key and its card where they are now.
     fn pour(&self, black: Color, grey: Color) -> Pour {
-        let whole = mix(card(self.rows.len()), ROW + 2.0 * IN, self.open);
-        let key = Shape::round([X + W - HIGH, self.y, HIGH, HIGH], black);
-        self.pour.placed(key, Shape { at: [X, self.y + HIGH - whole, W, whole], corner: ROUND, tone: grey })
+        let [key, card] = shapes(self.y, self.rows.len(), self.open);
+        let [x, y, w, h] = key.at;
+        let (x, y, w, h) = self.key.rect(x, y, w, h);
+        self.pour.placed(Shape::round([x, y, w, h], black), Shape { tone: grey, ..card })
     }
     /// The key's sign, on the body as long as that is as good as the key: it goes with it, as large as that is.
     fn key_sign(&self, cv: &mut Canvas, pour: &Pour, white: Color) {
@@ -245,7 +272,9 @@ impl Foot<'_> {
             let rows = 1.0 - ramp(it.open, [0.1, 0.8]);
             if rows > 0.0 {
                 let ((a, b), wide) = (it.white.along(), it.white.across(W - 2.0 * IN));
-                let on = st::rect(X + dx + (W - wide) / 2.0, a + it.y - TOP, wide, b - a);
+                let at = [X + dx + (W - wide) / 2.0, a + it.y - TOP, wide, b - a];
+                it.white.lifted(cv, at, IN, ink & 255 > 128, rows);
+                let on = st::rect(at[0], at[1], at[2], at[3]);
                 cv.round_rect_alpha(on, (b - a).min(wide) / 2.0 * SCALE, it.white.tone(light, ink), rows);
             }
             // the search and the way back, each on its own ground

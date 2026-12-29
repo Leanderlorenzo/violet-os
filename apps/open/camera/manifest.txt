@@ -1,0 +1,3 @@
+caps: camera
+# Why it asks, under the question of Studio's prompt (Faceplate os/shell.js PROMPTS).
+why: It sees only while it is open in front of you.
